@@ -1,0 +1,62 @@
+# 감시 서버(OCI Always Free, Ampere A1 = arm64). 순서는 monitor/SETUP.md.
+# - 세 이미지 모두 arm64 판이 있는 것으로 확인(2026-12-01, Docker Hub). latest는 쓰지 않는다.
+# - 공개 포트 없음: 모든 포트는 127.0.0.1에만 연다. 그라파나는 `tailscale serve`로 Tailscale 안에서만 본다.
+# - 관리자 비밀번호는 같은 폴더 .env(커밋 안 함)의 GRAFANA_ADMIN_PASSWORD.
+name: monitor
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=8GB   # 30일보다 먼저 디스크가 차면 오래된 것부터 지움(무료 부트 볼륨 보호)
+      - --web.enable-lifecycle             # 설정 바꾼 뒤 재시작 없이: curl -X POST 127.0.0.1:9090/-/reload
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"   # 서버 안에서 확인용
+    mem_limit: 1g
+    restart: unless-stopped
+    depends_on:
+      - blackbox
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.29.1
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    # 포트를 밖에 열지 않는다. Prometheus가 compose 안 이름(blackbox:9115)으로 부른다.
+    mem_limit: 128m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?monitor/.env에 GRAFANA_ADMIN_PASSWORD를 넣어 주세요}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # tailscale serve 주소(예: https://oci-monitor.xxxx.ts.net/). 비워 두면 기본값.
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"   # tailscale serve가 이 주소를 Tailscale 안에 https로 내보낸다
+    mem_limit: 512m
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  grafana-data:

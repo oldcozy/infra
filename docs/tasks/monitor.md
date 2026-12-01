@@ -20,6 +20,15 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 5. `monitor/grafana/`: 데이터소스·대시보드 프로비저닝(노트북 up, CPU·메모리·디스크, 안쪽 8100/8000, 바깥 주소, watchdog이 WSL을 살린 횟수).
 6. `monitor/SETUP.md`: OCI 서버에서 사용자가 붙여 넣을 순서(Docker 설치, Tailscale 설치·로그인, compose 올리기, 확인).
 
+## 진행 (2026-12-01 monitor)
+- [x] 1 `monitor/docker-compose.yml` (prometheus v3.16.0, blackbox-exporter v0.29.1, grafana 13.3.2 — 셋 다 arm64 있음 확인, 포트는 127.0.0.1만, 그라파나는 `tailscale serve`)
+- [x] 2 `monitor/prometheus.yml`, `monitor/blackbox.yml` (302: ruda·sseobom `/`, 200: ruda manifest·icon)
+- [x] 3 `laptop/install-exporter.cmd`(windows_exporter 0.32.1 MSI, SHA256 확인, textfile `C:\ProgramData\infra-metrics`, 방화벽 100.64.0.0/10), `laptop/inside-check.cmd`, `laptop/install-tasks.cmd`, `laptop/README.md`
+- [x] 4 `laptop/watchdog/` (watchdog.cmd·wsl-bg.cmd·busy-count.sh·agents-memory.ps1, 규칙·옮기는 순서는 README)
+- [x] 5 `monitor/grafana/` 데이터소스·대시보드 "서버 노트북"
+- [x] 6 `monitor/SETUP.md`
+- [ ] 실제 OCI·노트북에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
+
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
 - SETUP.md·laptop 안내에 사용자가 할 일이 순서대로.

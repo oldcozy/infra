@@ -1,0 +1,54 @@
+# 감시 서버 Prometheus 설정. 바꾼 뒤: curl -X POST http://127.0.0.1:9090/-/reload
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+
+scrape_configs:
+  # Prometheus 자기 자신
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # ③ 서버 노트북 windows_exporter (Tailscale로 가져옴, 노트북 방화벽은 100.64.0.0/10만 허용)
+  #   노트북 안쪽 확인(laptop_inside_*)과 watchdog(laptop_watchdog_*)도 textfile로 여기에 같이 실린다.
+  - job_name: laptop
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["100.118.184.104:9182"]
+        labels:
+          host: desktop-fmb81i0
+
+  # ④ 바깥 주소 (Blackbox, 상태코드로 판정)
+  - job_name: outside_302
+    metrics_path: /probe
+    params:
+      module: [http_302]
+    scrape_interval: 60s
+    static_configs:
+      - targets:
+          - https://ruda.oldcozy.com/
+          - https://sseobom.oldcozy.com/
+    relabel_configs: &blackbox_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: outside_200
+    metrics_path: /probe
+    params:
+      module: [http_200]
+    scrape_interval: 60s
+    static_configs:
+      - targets:
+          - https://ruda.oldcozy.com/manifest.webmanifest
+          - https://ruda.oldcozy.com/icon-192.png
+    relabel_configs: *blackbox_relabel
+
+  # Blackbox 자기 상태
+  - job_name: blackbox
+    static_configs:
+      - targets: ["blackbox:9115"]
