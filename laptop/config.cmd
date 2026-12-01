@@ -6,7 +6,8 @@ rem windows_exporter textfile 폴더(install-exporter.cmd의 TEXTFILE_DIRS와 �
 if not defined METRICS_DIR set "METRICS_DIR=C:\ProgramData\infra-metrics"
 rem 기록(watchdog.log, memory.log, 상태 파일)
 if not defined STATE_DIR set "STATE_DIR=%LOCALAPPDATA%\infra-watchdog"
-rem 배포 중 표시 파일. 있으면 watchdog은 다시 켜기를 쉰다(최대 DEPLOY_MAX_PAUSE분). 배포(deploy.sh)가 만들고 지운다.
+rem 배포 중 표시 파일. 있으면 watchdog은 다시 켜기를 쉰다. 배포(deploy.sh)가 받기 직전에 만들고 1분마다 시각을 새로 고치며 끝·실패·취소 때 지운다.
+rem 시각이 DEPLOY_MAX_PAUSE분 넘게 그대로면(배포가 죽고 남은 표시) 무시한다.
 rem WSL에서 보면 /mnt/c/ProgramData/infra-deploy/deploying
 if not defined DEPLOY_FLAG set "DEPLOY_FLAG=C:\ProgramData\infra-deploy\deploying"
 

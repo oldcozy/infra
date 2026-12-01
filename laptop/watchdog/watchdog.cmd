@@ -1,7 +1,8 @@
 @echo off
 rem 서버 노트북 watchdog(하나로 합친 것). 작업 스케줄러 "infra watchdog"이 1분마다 실행한다.
 rem wsl --shutdown(루다·써봄을 함께 끊음)은 여기 한 곳에서만 판단한다. 자세한 규칙은 laptop\watchdog\README.md.
-rem   1) 배포 중 표시(%DEPLOY_FLAG%)가 있으면 쉰다(최대 30분)
+rem   1) 배포 중 표시(%DEPLOY_FLAG%)가 있으면 쉰다. deploy.sh가 1분마다 파일 시각을 새로 고친다.
+rem      시각이 30분 넘게 그대로인 표시(배포가 죽고 남은 것)만 무시한다. 배포가 30분 넘게 걸려도 살아 있으면 계속 쉰다
 rem   2) WSL이 60초 안에 응답 없으면(굳음) → wsl --shutdown 후 다시 켬 (다시 켠 뒤 5분은 또 안 함)
 rem   3) 앱마다 Windows에서 127.0.0.1 health 확인(루다 8100, 써봄 8000), 연속 실패를 분으로 센다
 rem        3분 → WSL 안에서 같은 주소가 응답하면 Windows 중계 꼬임(12-01 장애) → WSL 다시 켜기로
@@ -24,28 +25,42 @@ del /q "%STATE_DIR%\wsl-*.ok" >nul 2>&1
 for %%f in ("%LOG%") do if %%~zf GTR 1048576 move /y "%LOG%" "%STATE_DIR%\watchdog.prev.log" >nul
 
 rem ---- 상태 읽기(파일 하나에 숫자 하나) ----
-for %%v in (wsl_restarts cooldown deploy_pause busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :load %%v
+for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :load %%v
+rem 지난 회차에 본 표시 파일 시각(글자 그대로 비교만 하므로 날짜 형식·언어와 상관없음)
+set "deploy_mtime="
+if exist "%STATE_DIR%\deploy_mtime" set /p deploy_mtime=<"%STATE_DIR%\deploy_mtime"
 set "DEPLOY_PAUSED=0"
 set "WAITING_BUSY=0"
 set "WSL_OK=1"
 set "NEED_WSL="
 
 rem ---- 1) 배포 중이면 쉼 ----
+rem deploy_stale = 표시 파일 시각(LastWriteTime)이 바뀌지 않은 채 연속으로 본 횟수(1분마다 도니 = 분)
+rem deploy_pause = 지금 배포 때문에 쉬는 중(1/0)
 if exist "%DEPLOY_FLAG%" (
-    set /a deploy_pause+=1
-    if !deploy_pause! LEQ %DEPLOY_MAX_PAUSE% (
-        if !deploy_pause!==1 call :log "배포 중 표시 있음 → 다시 켜기 쉼"
+    for %%f in ("%DEPLOY_FLAG%") do set "MT=%%~tf"
+    if "!MT!"=="!deploy_mtime!" (
+        set /a deploy_stale+=1
+    ) else (
+        set "deploy_stale=0"
+        set "deploy_mtime=!MT!"
+    )
+    if !deploy_stale! LSS %DEPLOY_MAX_PAUSE% (
+        if !deploy_pause!==0 call :log "배포 중 표시 있음 → 다시 켜기 쉼"
+        set "deploy_pause=1"
         set "DEPLOY_PAUSED=1"
         set "ruda_fails=0"
         set "sseobom_fails=0"
         set "busy_wait=0"
         goto finish
     )
-    set /a over=DEPLOY_MAX_PAUSE+1
-    if !deploy_pause!==!over! call :log "배포 중 표시가 %DEPLOY_MAX_PAUSE%분 넘게 남아 있음 → 무시하고 감시. 배포가 끝났으면 %DEPLOY_FLAG% 를 지워 주세요"
+    if !deploy_stale!==%DEPLOY_MAX_PAUSE% call :log "배포 중 표시 시각이 %DEPLOY_MAX_PAUSE%분 넘게 새로 고쳐지지 않음(배포가 죽고 남은 것) → 무시하고 감시. 확인 뒤 %DEPLOY_FLAG% 를 지워 주세요"
+    set "deploy_pause=0"
 ) else (
     if !deploy_pause! GTR 0 call :log "배포 끝(표시 없어짐) → 감시 다시 시작"
     set "deploy_pause=0"
+    set "deploy_stale=0"
+    set "deploy_mtime="
 )
 if !cooldown! GTR 0 set /a cooldown-=1
 
@@ -184,7 +199,8 @@ exit /b 0
 
 rem ---- 5) 저장·기록 ----
 :finish
-for %%v in (wsl_restarts cooldown deploy_pause busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :save %%v
+for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :save %%v
+> "%STATE_DIR%\deploy_mtime" echo(!deploy_mtime!
 set "TMPF=%METRICS_DIR%\watchdog.prom.tmp"
 > "%TMPF%" echo # HELP laptop_watchdog_wsl_restarts_total Times the watchdog ran wsl --shutdown and started WSL again.
 >> "%TMPF%" echo # TYPE laptop_watchdog_wsl_restarts_total counter
