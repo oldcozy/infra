@@ -196,6 +196,55 @@ if [ -f "$HERE/../laptop/watchdog/busy-count.sh" ]; then
   [ $rc -eq 0 ] && grep -q '::warning::진행 중 작업 수를 못 읽었어요' "$T/out20" && [ "$(head_prod)" = "$c17" ] && ok "실제 파일로 -1 → 경고 후 배포" || { bad "rc=$rc"; cat "$T/out20"; }
 else bad "laptop/watchdog/busy-count.sh 없음(main 합치기 전?)"; fi
 
+echo "21. 연결기 재시작(실제 경로, 가짜 Windows 명령): PID 파일로 끄고 새 PID 확인, PowerShell·wmic 안 씀"
+base_env
+FB="$T/fakebin"; mkdir -p "$FB" "$T/win"
+echo 111 > "$T/win/agent.pid"; echo 111 > "$T/alive"
+# cmd.exe /c "echo %LOCALAPPDATA%\x\agent.pid" → 가짜 Windows 경로, wslpath -u → 시험 폴더
+cat > "$FB/cmd.exe" <<'EOS'
+#!/bin/sh
+shift; printf '%s\r\n' "${1#echo }" | sed 's/%LOCALAPPDATA%/C:\\Fake/'
+EOS
+cat > "$FB/wslpath" <<EOS
+#!/bin/sh
+[ "\$1" = "-u" ] && [ "\$2" = 'C:\\Fake\\import-auto\\agent.pid' ] && echo "$T/win/agent.pid"
+EOS
+cat > "$FB/tasklist.exe" <<EOS
+#!/bin/sh
+pid=\$(printf '%s' "\$2" | tr -dc '0-9')
+if grep -qx "\$pid" "$T/alive"; then printf '"python.exe","%s","Console","1","30,000 K"\r\n' "\$pid"
+else printf 'INFO: No tasks are running which match the specified criteria.\r\n'; fi
+EOS
+cat > "$FB/taskkill.exe" <<EOS
+#!/bin/sh
+echo "taskkill \$*" >> "$T/win.log"; grep -vx "\$2" "$T/alive" > "$T/alive.n"; mv "$T/alive.n" "$T/alive"
+EOS
+cat > "$FB/schtasks.exe" <<EOS
+#!/bin/sh
+echo "schtasks \$*" >> "$T/win.log"
+case "\$1" in /Run) echo 222 > "$T/win/agent.pid"; echo 222 >> "$T/alive" ;; esac
+EOS
+for x in powershell.exe wmic.exe; do printf '#!/bin/sh\necho "%s $*" >> "%s/win.log"\n' "$x" "$T" > "$FB/$x"; done
+chmod +x "$FB"/*
+c21=$(commit scripts/agent.py 'agent v21')
+PATH="$FB:$PATH" AGENT_PIDFILE='%LOCALAPPDATA%\import-auto\agent.pid' DEPLOY_REF=$c21 sh "$DEPLOY" > "$T/out21" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q '연결기: 다시 켬' "$T/out21" && grep -q '새 연결기 PID 222' "$T/out21" \
+   && grep -q 'taskkill /PID 111 /F' "$T/win.log" && ! grep -q 'powershell\|wmic' "$T/win.log"; then
+  ok "PID 111 끄고 새 PID 222 확인, PowerShell·wmic 안 씀"
+else bad "rc=$rc"; cat "$T/out21"; cat "$T/win.log"; fi
+
+echo "22. 새 연결기가 안 뜸(PID 그대로) → 실패로 끝남"
+base_env; : > "$T/win.log"
+cat > "$FB/schtasks.exe" <<EOS
+#!/bin/sh
+echo "schtasks \$*" >> "$T/win.log"
+EOS
+chmod +x "$FB/schtasks.exe"
+echo 333 > "$T/win/agent.pid"; echo 333 > "$T/alive"
+c22=$(commit scripts/agent.py 'agent v22')
+PATH="$FB:$PATH" AGENT_PIDFILE='%LOCALAPPDATA%\import-auto\agent.pid' DEPLOY_REF=$c22 timeout 120 sh "$DEPLOY" > "$T/out22" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q '재시작 실패' "$T/out22" && grep -q 'taskkill /PID 333 /F' "$T/win.log" && ok "옛 PID 끄고, 새 PID 없으면 실패" || { bad "rc=$rc"; cat "$T/out22"; }
+
 echo
 echo "결과: 통과 $PASS, 실패 $FAILN"
 [ "$FAILN" -eq 0 ]

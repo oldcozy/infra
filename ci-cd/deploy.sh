@@ -31,6 +31,9 @@
 #   AGENT_PATHS_REGEX    바뀐 파일이 이 정규식에 맞으면 연결기를 다시 켬. 비면 안 함
 #   AGENT_TASK           Windows 작업 스케줄러 작업 이름 (예: import-auto 연결기)
 #   AGENT_CMDLINE        연결기 python 프로세스 명령줄에 들어 있는 글자(이것만 끔) (예: scripts\agent.py serve)
+#   AGENT_PIDFILE        연결기가 시작할 때 자기 PID를 적는 Windows 경로(%변수% 가능). 있으면 PowerShell·wmic 없이
+#                        그 PID만 끄고, 새 PID가 적히고 살아 있으면 '다시 켬'. 비거나 파일이 없으면 명령줄로 찾는 옛 방법
+#                        (예: %LOCALAPPDATA%\import-auto\agent.pid. 2026-12-02: 노트북에서 PowerShell·wmic이 안 돼 확인 실패)
 #   DEPLOY_FLAG          배포 중 표시 파일. 기본 /mnt/c/ProgramData/infra-deploy/deploying (빈 값이면 안 만듦)
 #   DEPLOY_FLAG_TOUCH_SEC 표시 파일 시각을 새로 고치는 간격(초). 기본 60
 #
@@ -88,6 +91,7 @@ HEALTH_TIMEOUT_SEC=${HEALTH_TIMEOUT_SEC:-90}
 AGENT_PATHS_REGEX=${AGENT_PATHS_REGEX:-}
 AGENT_TASK=${AGENT_TASK:-}
 AGENT_CMDLINE=${AGENT_CMDLINE:-}
+AGENT_PIDFILE=${AGENT_PIDFILE:-}
 DRY_RUN=${DRY_RUN:-0}
 
 missing=""
@@ -326,29 +330,58 @@ list_agent_pids() {
   printf '%s\n' "$_out" | grep -F -- "$AGENT_CMDLINE" || true
 }
 
+# 연결기 PID 파일(AGENT_PIDFILE): Windows 경로를 WSL 경로로. cmd.exe가 %변수%를 펼친다(UNC 경고를 피해 /mnt/c에서)
+agent_pidfile_path() {
+  [ -n "$AGENT_PIDFILE" ] || return 0
+  _w=$(cd /mnt/c 2>/dev/null; timeout 20 cmd.exe /c "echo $AGENT_PIDFILE" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+  case "$_w" in ''|*%*) return 0 ;; esac
+  wslpath -u "$_w" 2>/dev/null || true
+}
+read_pid() { if [ -n "$1" ] && [ -f "$1" ]; then tr -dc '0-9' < "$1"; fi; }
+# 그 PID가 python으로 살아 있는가(tasklist는 PowerShell 없이 된다)
+pid_alive() {
+  [ -n "$1" ] || return 1
+  (cd /mnt/c 2>/dev/null; timeout 20 tasklist.exe /FI "PID eq $1" /NH /FO CSV 2>/dev/null) | tr -d '\r' | grep -qi '^"py'
+}
+
 agent_result="안 함"
 if [ "$do_agent" = 1 ]; then
   say "== 연결기 다시 켜기: $AGENT_TASK"
   if is_dry; then
     say "(dry-run) schtasks.exe /End /TN \"$AGENT_TASK\""
+    [ -n "$AGENT_PIDFILE" ] && say "(dry-run) PID 파일 $AGENT_PIDFILE 의 PID를 tasklist로 확인해 끄고, 새 PID가 적히길 기다림"
     say "(dry-run) taskkill.exe /PID <명령줄에 '$AGENT_CMDLINE'가 든 python> /F"
     say "(dry-run) schtasks.exe /Run /TN \"$AGENT_TASK\""
     agent_result="dry-run"
   else
     # 반복 cmd(작업)를 먼저 끝내야 python을 끈 뒤 옛 cmd가 30초 뒤 다시 켜지 않는다.
     # schtasks /End는 자식 python은 못 끈다 → 명령줄로 골라 끈다.
+    pidfile=$(agent_pidfile_path)
+    old_pid=$(read_pid "$pidfile")
     schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
-    pids=$(list_agent_pids | cut -d, -f1)
+    if [ -n "$old_pid" ] && pid_alive "$old_pid"; then
+      pids=$old_pid  # PID 파일로 찾음(PowerShell·wmic 없이)
+    elif [ -n "$pidfile" ] && [ -f "$pidfile" ]; then
+      pids=""  # 파일의 PID는 이미 꺼져 있음
+    else
+      say "연결기 PID 파일이 없어 명령줄로 찾음(옛 연결기)"
+      pids=$(list_agent_pids | cut -d, -f1)
+    fi
     for p in $pids; do
-      if taskkill.exe /PID "$p" /F >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
+      if (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$p" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
       else say "PID $p 끄기 실패(이미 꺼졌을 수 있음)"; fi
     done
     sleep 3
     if schtasks.exe /Run /TN "$AGENT_TASK" >/dev/null 2>&1; then
       agent_result="재시작 실패(프로세스가 안 보임)"
-      for _ in 1 2 3 4 5 6; do
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
         sleep 5
-        if [ -n "$(list_agent_pids)" ]; then agent_result="다시 켬"; break; fi
+        if [ -n "$pidfile" ]; then
+          new_pid=$(read_pid "$pidfile")
+          if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] && pid_alive "$new_pid"; then
+            agent_result="다시 켬"; say "새 연결기 PID $new_pid"; break
+          fi
+        elif [ -n "$(list_agent_pids)" ]; then agent_result="다시 켬"; break; fi
       done
     else
       agent_result="작업 실행 실패(작업 이름 확인: $AGENT_TASK)"
