@@ -196,11 +196,11 @@ if [ -f "$HERE/../laptop/watchdog/busy-count.sh" ]; then
   [ $rc -eq 0 ] && grep -q '::warning::진행 중 작업 수를 못 읽었어요' "$T/out20" && [ "$(head_prod)" = "$c17" ] && ok "실제 파일로 -1 → 경고 후 배포" || { bad "rc=$rc"; cat "$T/out20"; }
 else bad "laptop/watchdog/busy-count.sh 없음(main 합치기 전?)"; fi
 
-echo "21. 연결기 재시작(실제 경로, 가짜 Windows 명령): PID 파일로 끄고 새 PID 확인, PowerShell·wmic 안 씀"
+echo "21. 연결기 재시작(PID 파일, 가짜 Windows 명령): python만 끄면 반복 창이 다시 켬 → 작업 켜기 안 함, PowerShell·wmic 안 씀"
 base_env
 FB="$T/fakebin"; mkdir -p "$FB" "$T/win"
-echo 111 > "$T/win/agent.pid"; echo 111 > "$T/alive"
-# cmd.exe /c "echo %LOCALAPPDATA%\x\agent.pid" → 가짜 Windows 경로, wslpath -u → 시험 폴더
+echo 111 > "$T/win/agent.pid"; echo 111 > "$T/alive"; : > "$T/win.log"
+# cmd.exe /c "echo %LOCALAPPDATA%\x\agent.pid" → 가짜 Windows 경로, wslpath -u → 시험 폴더(% 경로 풀기 확인)
 cat > "$FB/cmd.exe" <<'EOS'
 #!/bin/sh
 shift; printf '%s\r\n' "${1#echo }" | sed 's/%LOCALAPPDATA%/C:\\Fake/'
@@ -215,35 +215,41 @@ pid=\$(printf '%s' "\$2" | tr -dc '0-9')
 if grep -qx "\$pid" "$T/alive"; then printf '"python.exe","%s","Console","1","30,000 K"\r\n' "\$pid"
 else printf 'INFO: No tasks are running which match the specified criteria.\r\n'; fi
 EOS
+# taskkill: 그 PID를 끄고, RESPAWN이 있으면 반복 창이 다시 켠 것처럼 새 PID를 적는다
 cat > "$FB/taskkill.exe" <<EOS
 #!/bin/sh
 echo "taskkill \$*" >> "$T/win.log"; grep -vx "\$2" "$T/alive" > "$T/alive.n"; mv "$T/alive.n" "$T/alive"
+if [ -s "$T/respawn" ]; then cat "$T/respawn" > "$T/win/agent.pid"; cat "$T/respawn" >> "$T/alive"; fi
 EOS
+# schtasks /Run: RUNPID가 있으면 새 연결기가 그 PID로 뜬 것처럼
 cat > "$FB/schtasks.exe" <<EOS
 #!/bin/sh
 echo "schtasks \$*" >> "$T/win.log"
-case "\$1" in /Run) echo 222 > "$T/win/agent.pid"; echo 222 >> "$T/alive" ;; esac
+if [ "\$1" = /Run ] && [ -s "$T/runpid" ]; then cat "$T/runpid" > "$T/win/agent.pid"; cat "$T/runpid" >> "$T/alive"; fi
 EOS
 for x in powershell.exe wmic.exe; do printf '#!/bin/sh\necho "%s $*" >> "%s/win.log"\n' "$x" "$T" > "$FB/$x"; done
 chmod +x "$FB"/*
+echo 222 > "$T/respawn"; : > "$T/runpid"
 c21=$(commit scripts/agent.py 'agent v21')
 PATH="$FB:$PATH" AGENT_PIDFILE='%LOCALAPPDATA%\import-auto\agent.pid' DEPLOY_REF=$c21 sh "$DEPLOY" > "$T/out21" 2>&1; rc=$?
-if [ $rc -eq 0 ] && grep -q '연결기: 다시 켬' "$T/out21" && grep -q '새 연결기 PID 222' "$T/out21" \
-   && grep -q 'taskkill /PID 111 /F' "$T/win.log" && ! grep -q 'powershell\|wmic' "$T/win.log"; then
-  ok "PID 111 끄고 새 PID 222 확인, PowerShell·wmic 안 씀"
+if [ $rc -eq 0 ] && grep -q '연결기: 다시 켬' "$T/out21" && grep -q '새 연결기 PID 222(반복 창이 다시 켬)' "$T/out21" \
+   && grep -q 'taskkill /PID 111 /F' "$T/win.log" && ! grep -q 'schtasks' "$T/win.log" && ! grep -q 'powershell\|wmic' "$T/win.log"; then
+  ok "PID 111 끄고 반복 창의 새 PID 222 확인, 작업 켜기·PowerShell·wmic 안 씀"
 else bad "rc=$rc"; cat "$T/out21"; cat "$T/win.log"; fi
 
-echo "22. 새 연결기가 안 뜸(PID 그대로) → 실패로 끝남"
-base_env; : > "$T/win.log"
-cat > "$FB/schtasks.exe" <<EOS
-#!/bin/sh
-echo "schtasks \$*" >> "$T/win.log"
-EOS
-chmod +x "$FB/schtasks.exe"
+echo "22. 반복 창도 작업 켜기도 새 연결기를 못 띄움 → 실패로 끝남"
+base_env; : > "$T/win.log"; : > "$T/respawn"; : > "$T/runpid"
 echo 333 > "$T/win/agent.pid"; echo 333 > "$T/alive"
 c22=$(commit scripts/agent.py 'agent v22')
-PATH="$FB:$PATH" AGENT_PIDFILE="$T/win/agent.pid" DEPLOY_REF=$c22 timeout 120 sh "$DEPLOY" > "$T/out22" 2>&1; rc=$?
-[ $rc -ne 0 ] && grep -q '재시작 실패' "$T/out22" && grep -q 'taskkill /PID 333 /F' "$T/win.log" && ok "옛 PID 끄고, 새 PID 없으면 실패" || { bad "rc=$rc"; cat "$T/out22"; }
+PATH="$FB:$PATH" AGENT_PIDFILE="$T/win/agent.pid" DEPLOY_REF=$c22 timeout 200 sh "$DEPLOY" > "$T/out22" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q '재시작 실패' "$T/out22" && grep -q 'taskkill /PID 333 /F' "$T/win.log" && grep -q 'schtasks /Run' "$T/win.log" \
+  && ok "옛 PID 끄고, 반복 없음 → 작업 켜기, 그래도 새 PID 없으면 실패" || { bad "rc=$rc"; cat "$T/out22"; cat "$T/win.log"; }
+
+echo "23. 연결기가 꺼져 있음(PID 파일 없음) → 작업 켜기 → 새 PID 확인(WSL 경로 그대로)"
+base_env; : > "$T/win.log"; : > "$T/respawn"; echo 444 > "$T/runpid"; rm -f "$T/win/agent.pid"; : > "$T/alive"
+c23=$(commit scripts/agent.py 'agent v23')
+PATH="$FB:$PATH" AGENT_PIDFILE="$T/win/agent.pid" DEPLOY_REF=$c23 sh "$DEPLOY" > "$T/out23" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '새 연결기 PID 444' "$T/out23" && ! grep -q taskkill "$T/win.log" && ok "작업 켜서 PID 444 확인" || { bad "rc=$rc"; cat "$T/out23"; cat "$T/win.log"; }
 
 echo
 echo "결과: 통과 $PASS, 실패 $FAILN"

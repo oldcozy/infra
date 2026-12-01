@@ -126,7 +126,7 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$
    - 진행 중 Aside 작업(`jobs.status = running`, watchdog과 같은 `laptop/watchdog/busy-count.sh`로 셈)이 있으면 최대 70분 기다린다. 그래도 안 끝나면 배포하지 않고 실패로 끝난다.
    - 받기부터 끝날 때까지 `C:\ProgramData\infra-deploy\deploying` 표시 파일이 있다(앱 이름·시각). 그동안 watchdog은 WSL·컨테이너를 다시 켜지 않는다.
      배포가 끝나면(실패·취소여도) 지워진다. 남아 있는데 Actions에 도는 Deploy가 없으면 지워도 된다(30분 지나면 watchdog도 무시).
-   - `scripts/*.py`나 `scripts/server/run_agent.cmd`가 바뀌면 "import-auto 연결기"만 다시 켠다(써봄 연결기는 안 건드림).
+   - `scripts/*.py`나 `scripts/server/run_agent.cmd`가 바뀌면 루다 연결기만 다시 켠다(써봄 연결기는 안 건드림). 연결기 번호 파일 `C:ProgramDatainfra-deployuda-agent.pid`의 python만 끄고, cmd 반복 창이 30초 뒤 다시 켠 새 번호를 확인한다. 반복 창이 없을 때만 작업을 켠다(작업은 `start`로 창만 띄우고 끝나서 켤 때마다 창이 늘어남, 2026-12-02).
 
 배포 기록: Actions의 Deploy 실행 → "배포" 단계, 그리고 실행 요약(Summary)의 "ruda 배포" 표.
 

@@ -356,20 +356,43 @@ if [ "$do_agent" = 1 ]; then
     say "(dry-run) schtasks.exe /Run /TN \"$AGENT_TASK\""
     agent_result="dry-run"
   else
-    # 반복 cmd(작업)를 먼저 끝내야 python을 끈 뒤 옛 cmd가 30초 뒤 다시 켜지 않는다.
-    # schtasks /End는 자식 python은 못 끈다 → 명령줄로 골라 끈다.
     pidfile=$(agent_pidfile_path)
     old_pid=$(read_pid "$pidfile")
     [ -n "$AGENT_PIDFILE" ] && say "PID 파일: ${pidfile:-경로를 못 풂($AGENT_PIDFILE)}, 지금 PID: ${old_pid:-없음}"
-    schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
+  fi
+  if ! is_dry && [ -n "$pidfile" ]; then
+    # PID 파일 방식(2026-12-02). 루다 작업은 `start`로 cmd 반복 창만 띄우고 끝나서 작업 끄기·켜기가 소용없다
+    # (켜기는 반복 창을 하나 더 만든다). 그래서 python만 끄고, 반복이 30초 뒤 다시 켠 새 PID를 확인한다.
+    # 반복이 없으면(새 PID가 안 적힘) 그때만 작업을 켠다. 연결기끼리 겹치면 늦게 켠 쪽만 남는다(agent.py 끝 코드 3).
+    new_pid_seen() {
+      for _ in $(seq 1 "$1"); do
+        sleep 5
+        new_pid=$(read_pid "$pidfile")
+        if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] && pid_alive "$new_pid"; then return 0; fi
+      done
+      return 1
+    }
+    agent_result="재시작 실패(프로세스가 안 보임)"
     if [ -n "$old_pid" ] && pid_alive "$old_pid"; then
-      pids=$old_pid  # PID 파일로 찾음(PowerShell·wmic 없이)
-    elif [ -n "$pidfile" ] && [ -f "$pidfile" ]; then
-      pids=""  # 파일의 PID는 이미 꺼져 있음
-    else
-      say "연결기 PID 파일이 없어 명령줄로 찾음(옛 연결기)"
-      pids=$(list_agent_pids | cut -d, -f1)
+      if (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$old_pid" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $old_pid"
+      else say "PID $old_pid 끄기 실패(이미 꺼졌을 수 있음)"; fi
+      if new_pid_seen 10; then agent_result="다시 켬"; say "새 연결기 PID $new_pid(반복 창이 다시 켬)"; fi
     fi
+    if [ "$agent_result" != "다시 켬" ]; then
+      say "반복 창이 없어 작업을 켬: $AGENT_TASK"
+      if schtasks.exe /Run /TN "$AGENT_TASK" >/dev/null 2>&1; then
+        if new_pid_seen 12; then agent_result="다시 켬"; say "새 연결기 PID $new_pid"; fi
+      else
+        agent_result="작업 실행 실패(작업 이름 확인: $AGENT_TASK)"
+      fi
+    fi
+    say "연결기: $agent_result"
+    [ "$agent_result" = "다시 켬" ] || warn "연결기를 다시 켜지 못했어요. 노트북에서 작업 스케줄러 '$AGENT_TASK'를 확인해 주세요(옛 코드로 돌 수 있음)."
+  elif ! is_dry; then
+    # 옛 방법(AGENT_PIDFILE 없음): 반복 cmd(작업)를 먼저 끝내야 python을 끈 뒤 옛 cmd가 30초 뒤 다시 켜지 않는다.
+    # schtasks /End는 자식 python은 못 끈다 → 명령줄로 골라 끈다.
+    schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
+    pids=$(list_agent_pids | cut -d, -f1)
     for p in $pids; do
       if (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$p" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
       else say "PID $p 끄기 실패(이미 꺼졌을 수 있음)"; fi
@@ -379,12 +402,7 @@ if [ "$do_agent" = 1 ]; then
       agent_result="재시작 실패(프로세스가 안 보임)"
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
         sleep 5
-        if [ -n "$pidfile" ]; then
-          new_pid=$(read_pid "$pidfile")
-          if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] && pid_alive "$new_pid"; then
-            agent_result="다시 켬"; say "새 연결기 PID $new_pid"; break
-          fi
-        elif [ -n "$(list_agent_pids)" ]; then agent_result="다시 켬"; break; fi
+        if [ -n "$(list_agent_pids)" ]; then agent_result="다시 켬"; break; fi
       done
     else
       agent_result="작업 실행 실패(작업 이름 확인: $AGENT_TASK)"
