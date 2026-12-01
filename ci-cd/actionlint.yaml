@@ -1,0 +1,6 @@
+# actionlint 설정(템플릿 검사용): 노트북 자체 러너 라벨
+#   actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml
+self-hosted-runner:
+  labels:
+    - ruda-laptop
+    - sseobom-laptop

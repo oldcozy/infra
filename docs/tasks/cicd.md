@@ -22,6 +22,15 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 4. `ci-cd/RUNNER.md`: 노트북 WSL에 러너 설치·서비스 등록 순서(사용자가 GitHub 화면에서 토큰을 받아 직접 입력), 라벨 `ruda-laptop`/`sseobom-laptop`, 러너 사용자 권한(docker 그룹), WSL이 다시 켜져도 러너가 뜨게(systemd), 공개 저장소 주의(Settings → Actions → fork PR 승인 필요).
 5. 써봄용은 루다가 잘 돈 뒤 `ci-cd/templates/blog-auto/`에 만든다(써봄 deploy.ps1 동작을 deploy.sh 설정으로 옮김).
 
+## 진행 (2026-12-01 cicd)
+- [x] 1 `ci-cd/templates/import-auto/ci.yml`
+- [x] 2 `ci-cd/templates/import-auto/deploy.yml`: `workflow_run`(CI, main push 성공만) + `workflow_dispatch`(force·no_wait·dry_run). 공통 스크립트는 `oldcozy/infra`를 checkout해서 받는다(infra 비공개 뒤엔 `INFRA_READ_TOKEN`).
+- [x] 3 `ci-cd/deploy.sh`: 환경 변수(또는 설정 파일) + `DRY_RUN`. 받을 커밋은 CI가 통과한 `head_sha`. 두 앱 배포는 노트북 잠금(flock)으로 하나씩. 연결기는 `schtasks /End` → 명령줄로 고른 python만 `taskkill` → `schtasks /Run` → 떴는지 확인.
+- [x] 4 `ci-cd/RUNNER.md`
+- [ ] 5 써봄 틀(루다가 실제로 잘 돈 뒤)
+- 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱 14경우). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
+- 실제 노트북 확인은 아직 안 함(RUNNER.md 6번 시험 배포 뒤 이 줄을 고친다).
+
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
 - RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.

@@ -1,0 +1,321 @@
+#!/bin/sh
+# 서버 노트북 공통 배포 스크립트 (WSL 우분투 sh, GitHub 자체 러너가 실행한다).
+# infra 저장소 ci-cd/deploy.sh. 앱마다 다른 것은 환경 변수(또는 설정 파일)로만 받는다.
+#
+#   sh deploy.sh [설정파일]            설정 파일은 KEY=VALUE 줄(sh로 읽음). 환경 변수가 먼저 있으면 그대로 쓴다.
+#   DRY_RUN=1 sh deploy.sh ...         작업 트리·docker·Windows는 바꾸지 않고 무엇을 할지만 찍는다(시험용).
+#                                      git fetch(원격 브랜치 정보만 갱신)와 진행 중 작업 세기(읽기)는 한다
+#
+# 순서: 진행 중 작업 대기 → git fetch + merge --ff-only → 바뀐 파일 목록 → 앱 setup/compose
+#       → health 확인(실패면 실패로 끝남) → 연결기 코드가 바뀌었으면 그 연결기만 다시 켜기 → 요약
+#
+# 설정(필수 *)
+#   APP_NAME*            표시용 이름 (예: ruda)
+#   APP_DIR*             노트북의 운영 저장소 WSL 경로 (예: /mnt/d/prod/ruda)
+#   DEPLOY_REF           받을 커밋. 워크플로가 github.sha를 넘긴다(CI가 통과한 그 커밋만). 비면 origin/$DEPLOY_BRANCH
+#   DEPLOY_BRANCH        기본 main
+#   DEPLOY_GIT           git 명령. 기본 git(WSL). 노트북 저장소가 WSL git에서 전부 바뀐 것처럼 보이면 git.exe
+#   SETUP_CMD*           APP_DIR에서 실행할 빌드·실행 명령 (예: sh scripts/server/setup.sh https://...)
+#   SETUP_SKIP_REGEX     바뀐 파일이 전부 이 정규식(grep -E)에 맞으면 SETUP_CMD를 건너뜀. 비면 항상 실행
+#   FORCE                1이면 새 커밋이 없어도 SETUP_CMD와 연결기 재시작을 함(수동 재배포)
+#   BUSY_CMD             진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 비면 기다리지 않음
+#   WAIT_MAX_MIN         진행 중 작업을 기다릴 최대 분. 기본 70. 넘으면 배포하지 않고 실패
+#   WAIT_INTERVAL_SEC    기본 30
+#   NO_WAIT              1이면 기다리지 않음
+#   HEALTH_URLS*         WSL 안에서 확인할 주소, 빈칸으로 나눔. "주소|글자"면 응답 본문에 그 글자가 있어야 OK
+#   WIN_HEALTH_URLS      Windows 쪽(curl.exe)에서 확인할 주소. 연결기는 Windows에서 붙으므로 virtioproxy 꼬임을 잡는다
+#   WIN_HEALTH_RESTART   Windows 쪽 확인이 처음 실패하면 다시 켤 compose 서비스 이름(1회). 비면 안 함
+#   HEALTH_TIMEOUT_SEC   주소마다 기다릴 최대 초. 기본 90
+#   AGENT_PATHS_REGEX    바뀐 파일이 이 정규식에 맞으면 연결기를 다시 켬. 비면 안 함
+#   AGENT_TASK           Windows 작업 스케줄러 작업 이름 (예: import-auto 연결기)
+#   AGENT_CMDLINE        연결기 python 프로세스 명령줄에 들어 있는 글자(이것만 끔) (예: scripts\agent.py serve)
+#
+# 지킬 것: 비밀값을 찍지 않는다. 작업 트리가 더러우면(커밋 안 된 변경) 아무것도 하지 않고 실패한다.
+#          python을 통째로 죽이지 않는다(AGENT_CMDLINE이 들어간 프로세스만). wsl --shutdown은 하지 않는다.
+
+set -eu
+
+# ---------- 설정 읽기 ----------
+if [ $# -ge 1 ]; then
+  [ -f "$1" ] || { echo "설정 파일이 없어요: $1" >&2; exit 2; }
+  # 이미 환경 변수로 받은 값은 지키고, 비어 있는 것만 파일에서 채운다
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(printf '%s' "$line" | tr -d '\r')
+    case "$line" in ''|'#'*) continue ;; esac
+    key=${line%%=*}
+    case "$key" in *[!A-Za-z0-9_]*|'') echo "설정 줄을 못 읽어요: $line" >&2; exit 2 ;; esac
+    eval "cur=\${$key:-}"
+    if [ -z "$cur" ]; then
+      val=${line#*=}
+      # 앞뒤 따옴표 한 겹 벗기기
+      case "$val" in \"*\") val=${val#\"}; val=${val%\"} ;; \'*\') val=${val#\'}; val=${val%\'} ;; esac
+      eval "$key=\$val"
+    fi
+  done < "$1"
+fi
+
+APP_NAME=${APP_NAME:-}
+APP_DIR=${APP_DIR:-}
+DEPLOY_BRANCH=${DEPLOY_BRANCH:-main}
+DEPLOY_REF=${DEPLOY_REF:-}
+DEPLOY_GIT=${DEPLOY_GIT:-git}
+SETUP_CMD=${SETUP_CMD:-}
+SETUP_SKIP_REGEX=${SETUP_SKIP_REGEX:-}
+FORCE=${FORCE:-0}
+BUSY_CMD=${BUSY_CMD:-}
+WAIT_MAX_MIN=${WAIT_MAX_MIN:-70}
+WAIT_INTERVAL_SEC=${WAIT_INTERVAL_SEC:-30}
+NO_WAIT=${NO_WAIT:-0}
+HEALTH_URLS=${HEALTH_URLS:-}
+WIN_HEALTH_URLS=${WIN_HEALTH_URLS:-}
+WIN_HEALTH_RESTART=${WIN_HEALTH_RESTART:-}
+HEALTH_TIMEOUT_SEC=${HEALTH_TIMEOUT_SEC:-90}
+AGENT_PATHS_REGEX=${AGENT_PATHS_REGEX:-}
+AGENT_TASK=${AGENT_TASK:-}
+AGENT_CMDLINE=${AGENT_CMDLINE:-}
+DRY_RUN=${DRY_RUN:-0}
+
+missing=""
+for k in APP_NAME APP_DIR SETUP_CMD HEALTH_URLS; do
+  eval "v=\${$k}"
+  [ -n "$v" ] || missing="$missing $k"
+done
+if [ -n "$AGENT_PATHS_REGEX" ] && { [ -z "$AGENT_TASK" ] || [ -z "$AGENT_CMDLINE" ]; }; then
+  missing="$missing AGENT_TASK/AGENT_CMDLINE"
+fi
+[ -z "$missing" ] || { echo "설정이 비었어요:$missing" >&2; exit 2; }
+[ -d "$APP_DIR" ] || { echo "APP_DIR 폴더가 없어요: $APP_DIR" >&2; exit 2; }
+
+# ---------- 도우미 ----------
+say()  { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+warn() { printf '::warning::%s\n' "$*"; WARNINGS=$((WARNINGS + 1)); }
+fail() { printf '::error::%s\n' "$*"; exit 1; }
+WARNINGS=0
+is_dry() { [ "$DRY_RUN" = 1 ]; }
+# 실행(드라이런이면 찍기만)
+run() { if is_dry; then say "(dry-run) $*"; else "$@"; fi; }
+g() { "$DEPLOY_GIT" "$@"; }
+
+# systemd 서비스로 뜬 러너에는 WSL_INTEROP이 없어 Windows 명령(.exe)이 안 될 수 있다 → 가장 새 소켓을 잡는다
+if [ -z "${WSL_INTEROP:-}" ]; then
+  # shellcheck disable=SC2012 # 소켓 이름은 숫자_interop 뿐
+  sock=$(ls -t /run/WSL/*_interop 2>/dev/null | head -n 1 || true)
+  [ -n "$sock" ] && export WSL_INTEROP="$sock"
+fi
+
+# 같은 노트북의 두 앱(루다·써봄) 배포가 겹치지 않게(GitHub concurrency는 저장소 안에서만 막는다).
+# 빌드 두 개가 동시에 돌면 램 12GB 노트북이 버겁다.
+LOCK_FILE=${LOCK_FILE:-/tmp/oldcozy-laptop-deploy.lock}
+if command -v flock >/dev/null 2>&1; then
+  exec 9>>"$LOCK_FILE"
+  if ! flock -n 9; then
+    say "다른 앱 배포가 진행 중 → 끝나길 기다려요(최대 120분)"
+    flock -w 7200 9 || fail "다른 배포가 120분 넘게 안 끝났어요"
+  fi
+fi
+
+cd "$APP_DIR"
+say "== $APP_NAME 배포 시작 ($APP_DIR)"
+is_dry && say "DRY_RUN=1: 받기(merge)·빌드·연결기는 실제로 하지 않아요"
+
+# ---------- 1. 작업 트리 깨끗한지, 받을 커밋 ----------
+dirty=$(g status --porcelain --untracked-files=no)
+if [ -n "$dirty" ]; then
+  printf '%s\n' "$dirty" | head -20
+  fail "서버 저장소에 커밋 안 된 변경이 있어요. 서버에서는 고치지 않아요(개발 PC에서 고쳐 push). 위 파일을 확인해 주세요."
+fi
+
+g fetch -q origin "$DEPLOY_BRANCH"
+old=$(g rev-parse HEAD)
+if [ -n "$DEPLOY_REF" ]; then
+  new=$(g rev-parse --verify -q "$DEPLOY_REF^{commit}") || fail "받을 커밋을 못 찾았어요: $DEPLOY_REF"
+else
+  new=$(g rev-parse "origin/$DEPLOY_BRANCH")
+fi
+say "지금: $(printf %.7s "$old")  받을 것: $(printf %.7s "$new")"
+
+if [ "$old" = "$new" ] || g merge-base --is-ancestor "$new" "$old" 2>/dev/null; then
+  same=1
+  say "새 커밋 없음(이미 반영됨)"
+else
+  same=0
+  g merge-base --is-ancestor "$old" "$new" 2>/dev/null \
+    || fail "서버 저장소가 받을 커밋의 조상이 아니에요(빨리 감기 불가). 서버에서 따로 커밋했는지 확인해 주세요."
+  say "받을 커밋:"
+  g log --oneline "$old..$new" | sed 's/^/   /' | head -30
+fi
+if [ "$same" = 1 ] && [ "$FORCE" != 1 ]; then
+  do_setup=0; do_agent=0
+else
+  do_setup=1; do_agent=0
+fi
+
+# ---------- 2. 바뀐 파일 ----------
+changed=""
+if [ "$same" = 0 ]; then
+  changed=$(g diff --name-only "$old" "$new")
+  say "바뀐 파일 $(printf '%s\n' "$changed" | grep -c .)개"
+  printf '%s\n' "$changed" | sed 's/^/   /' | head -40
+  if [ -n "$SETUP_SKIP_REGEX" ] && ! printf '%s\n' "$changed" | grep -Ev -- "$SETUP_SKIP_REGEX" | grep -q .; then
+    do_setup=0
+    say "바뀐 파일이 모두 빌드와 무관(SETUP_SKIP_REGEX) → 빌드 건너뜀"
+  fi
+  if [ -n "$AGENT_PATHS_REGEX" ] && printf '%s\n' "$changed" | grep -Eq -- "$AGENT_PATHS_REGEX"; then
+    do_agent=1
+  fi
+fi
+[ "$FORCE" = 1 ] && [ -n "$AGENT_PATHS_REGEX" ] && do_agent=1
+
+# ---------- 3. 진행 중 작업 기다리기 (받기 전에: 돌고 있는 코드를 바꾸지 않게) ----------
+if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ]; then
+  if [ -n "$BUSY_CMD" ] && [ "$NO_WAIT" != 1 ]; then
+    start=$(date +%s)
+    while :; do
+      if is_dry; then say "(dry-run) 진행 중 작업 세기: $BUSY_CMD"; fi
+      busy=$(sh -c "$BUSY_CMD" 2>/dev/null | tr -d '\r' | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -n 1 | tr -d '[:space:]' || true)
+      if [ -z "$busy" ]; then
+        warn "진행 중 작업 수를 못 읽었어요(앱이 꺼져 있으면 돌고 있는 작업도 없음) → 그대로 진행"
+        break
+      fi
+      [ "$busy" -eq 0 ] && { say "진행 중 작업 없음"; break; }
+      waited=$(( ($(date +%s) - start) / 60 ))
+      [ "$waited" -ge "$WAIT_MAX_MIN" ] && fail "진행 중 작업 ${busy}개가 ${WAIT_MAX_MIN}분 안에 안 끝났어요. 배포하지 않았어요. 나중에 다시 돌리거나 NO_WAIT로."
+      say "진행 중 작업 ${busy}개 → 기다려요(${waited}/${WAIT_MAX_MIN}분)"
+      sleep "$WAIT_INTERVAL_SEC"
+    done
+  fi
+fi
+
+# ---------- 4. 받기 ----------
+if [ "$same" = 0 ]; then
+  run g merge -q --ff-only "$new"
+  if ! is_dry; then
+    after=$(g status --porcelain --untracked-files=no)
+    [ -z "$after" ] || { printf '%s\n' "$after" | head -20; warn "받은 뒤 작업 트리가 바뀐 것으로 보여요(줄바꿈?). DEPLOY_GIT, .gitattributes를 확인해 주세요."; }
+  fi
+fi
+
+# ---------- 5. 빌드·실행 ----------
+if [ "$do_setup" = 1 ]; then
+  say "== 빌드·실행: $SETUP_CMD"
+  if is_dry; then say "(dry-run) sh -c \"$SETUP_CMD\""
+  else sh -c "$SETUP_CMD" || fail "빌드·실행 명령이 실패했어요(위 출력 확인)"; fi
+else
+  say "빌드·실행 건너뜀"
+fi
+
+# ---------- 6. health 확인 ----------
+# check_url <curl명령> <주소|글자>  → 0이면 OK
+check_url() {
+  _curl=$1; _spec=$2
+  _url=${_spec%%|*}; _want=""
+  [ "$_url" != "$_spec" ] && _want=${_spec#*|}
+  _end=$(( $(date +%s) + HEALTH_TIMEOUT_SEC ))
+  while :; do
+    _body=$("$_curl" -s -m 5 -w '\n%{http_code}' "$_url" 2>/dev/null | tr -d '\r' || true)
+    _code=$(printf '%s\n' "$_body" | tail -n 1)
+    case "$_code" in
+      2??|3??)
+        if [ -z "$_want" ] || printf '%s' "$_body" | grep -qF -- "$_want"; then echo "$_code"; return 0; fi ;;
+    esac
+    [ "$(date +%s)" -ge "$_end" ] && { echo "${_code:-응답없음}"; return 1; }
+    sleep 3
+  done
+}
+
+health_bad=""
+say "== 확인(WSL 안)"
+for spec in $HEALTH_URLS; do
+  if is_dry; then say "(dry-run) curl $spec"; continue; fi
+  if code=$(check_url curl "$spec"); then say "OK  $spec ($code)"
+  else say "실패 $spec ($code)"; health_bad="$health_bad $spec"; fi
+done
+
+if [ -n "$WIN_HEALTH_URLS" ]; then
+  say "== 확인(Windows 쪽, 연결기가 붙는 길)"
+  for spec in $WIN_HEALTH_URLS; do
+    if is_dry; then say "(dry-run) curl.exe $spec"; continue; fi
+    if code=$(check_url curl.exe "$spec"); then say "OK  $spec ($code)"; continue; fi
+    if [ -n "$WIN_HEALTH_RESTART" ]; then
+      say "Windows에서 응답 없음($code) → $WIN_HEALTH_RESTART 재시작(virtioproxy 포트 다시 잡기)"
+      docker compose restart "$WIN_HEALTH_RESTART" >/dev/null 2>&1 || true
+      if code=$(check_url curl.exe "$spec"); then say "OK  $spec ($code, 재시작 뒤)"; continue; fi
+    fi
+    say "실패 $spec ($code)"; health_bad="$health_bad win:$spec"
+  done
+fi
+
+if ! is_dry; then
+  docker compose ps --format '   {{.Name}}  {{.Status}}' 2>/dev/null || true
+fi
+
+# ---------- 7. 연결기 다시 켜기 ----------
+# 연결기 python 중 명령줄에 AGENT_CMDLINE이 든 것만 "PID,명령줄"로 찍는다(다른 앱 연결기는 안 건드림)
+list_agent_pids() {
+  # PowerShell -EncodedCommand(UTF-16LE base64): Windows 인자 따옴표 문제를 피한다. 노트북 PowerShell이 불안정해 60초 제한
+  # shellcheck disable=SC2016 # PowerShell 글자라 sh가 펼치면 안 됨
+  _ps='Get-CimInstance Win32_Process | Where-Object { $_.Name -in @("python.exe","pythonw.exe","py.exe") } | ForEach-Object { [string]$_.ProcessId + "," + $_.CommandLine }'
+  _enc=$(printf '%s' "$_ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  _out=""
+  if command -v wmic.exe >/dev/null 2>&1; then
+    _out=$(timeout 60 wmic.exe process where "name='python.exe' or name='pythonw.exe' or name='py.exe'" get ProcessId,CommandLine /format:csv 2>/dev/null \
+      | tr -d '\r\000' | awk -F, 'NF>=3 && $NF ~ /^[0-9]+$/ { line=$0; sub(/^[^,]*,/,"",line); sub(/,[0-9]+$/,"",line); print $NF "," line }' || true)
+  fi
+  if [ -z "$_out" ]; then
+    _out=$(timeout 60 powershell.exe -NoProfile -NonInteractive -EncodedCommand "$_enc" 2>/dev/null | tr -d '\r' || true)
+  fi
+  printf '%s\n' "$_out" | grep -F -- "$AGENT_CMDLINE" || true
+}
+
+agent_result="안 함"
+if [ "$do_agent" = 1 ]; then
+  say "== 연결기 다시 켜기: $AGENT_TASK"
+  if is_dry; then
+    say "(dry-run) schtasks.exe /End /TN \"$AGENT_TASK\""
+    say "(dry-run) taskkill.exe /PID <명령줄에 '$AGENT_CMDLINE'가 든 python> /F"
+    say "(dry-run) schtasks.exe /Run /TN \"$AGENT_TASK\""
+    agent_result="dry-run"
+  else
+    # 반복 cmd(작업)를 먼저 끝내야 python을 끈 뒤 옛 cmd가 30초 뒤 다시 켜지 않는다.
+    # schtasks /End는 자식 python은 못 끈다 → 명령줄로 골라 끈다.
+    schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
+    pids=$(list_agent_pids | cut -d, -f1)
+    for p in $pids; do
+      if taskkill.exe /PID "$p" /F >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
+      else say "PID $p 끄기 실패(이미 꺼졌을 수 있음)"; fi
+    done
+    sleep 3
+    if schtasks.exe /Run /TN "$AGENT_TASK" >/dev/null 2>&1; then
+      agent_result="재시작 실패(프로세스가 안 보임)"
+      for _ in 1 2 3 4 5 6; do
+        sleep 5
+        if [ -n "$(list_agent_pids)" ]; then agent_result="다시 켬"; break; fi
+      done
+    else
+      agent_result="작업 실행 실패(작업 이름 확인: $AGENT_TASK)"
+    fi
+    say "연결기: $agent_result"
+    [ "$agent_result" = "다시 켬" ] || warn "연결기를 다시 켜지 못했어요. 노트북에서 작업 스케줄러 '$AGENT_TASK'를 확인해 주세요(옛 코드로 돌 수 있음)."
+  fi
+fi
+
+# ---------- 8. 요약 ----------
+head_now=$(g rev-parse --short HEAD)
+echo
+say "== 요약 ($APP_NAME)"
+say "커밋: $(printf %.7s "$old") → $head_now$([ "$same" = 1 ] && echo ' (변경 없음)')"
+say "빌드·실행: $([ "$do_setup" = 1 ] && echo 함 || echo 건너뜀)"
+say "연결기: $agent_result"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### $APP_NAME 배포"
+    echo "- 커밋: \`$(printf %.7s "$old")\` → \`$head_now\`"
+    echo "- 빌드·실행: $([ "$do_setup" = 1 ] && echo 함 || echo 건너뜀)"
+    echo "- health: $([ -z "$health_bad" ] && echo OK || echo "실패:$health_bad")"
+    echo "- 연결기: $agent_result"
+    is_dry && echo "- DRY_RUN"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+[ -z "$health_bad" ] || fail "health 확인 실패:$health_bad (docker compose logs 확인)"
+case "$agent_result" in 안\ 함|다시\ 켬|dry-run) ;; *) fail "배포는 됐지만 연결기 재시작 실패: $agent_result" ;; esac
+say "배포 끝 (경고 ${WARNINGS}개)"
