@@ -4,7 +4,7 @@
 OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라파나로 본다. 알림은 나중(이번엔 안 만듦).
 
 ## 알아 둘 사실
-- OCI: 사용자가 가입·서버 생성(Ampere A1, Ubuntu 24.04, 2 OCPU/12GB, 서울 또는 춘천, Always Free만). 공개 포트는 22만.
+- OCI: 사용자가 가입·서버 생성(Ampere A1, Ubuntu 24.04, 2 OCPU/12GB(자리 없으면 1 OCPU/6GB), 홈 지역 일본(2026-12-01 가입), Always Free만). 공개 포트는 22만.
 - 노트북 Tailscale: `desktop-fmb81i0` 100.118.184.104. OCI 서버도 같은 계정 Tailscale에 넣는다(사용자 로그인).
 - 노트북 Windows 방화벽: 켜져 있음(도메인·개인·공용). windows_exporter 포트(9182)는 Tailscale 대역 100.64.0.0/10만 허용하는 규칙으로(관리자 cmd, 사용자가 실행).
 - 노트북 PowerShell이 잘 안 켜진다. 노트북 쪽 스크립트는 cmd(+`curl.exe`) 우선. 써봄 watchdog은 PowerShell(`scripts/server/watchdog.ps1`, 작업 스케줄러 "WSL 시작" 5분마다)로 이미 돈다 — 읽기만 해서 참고.

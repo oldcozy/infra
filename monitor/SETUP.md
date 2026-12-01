@@ -6,7 +6,7 @@ OCI Always Free ARM 서버에 Prometheus·Blackbox·Grafana를 Docker로 올린�
 > 모든 단계는 **사용자가** 한다(가입·로그인·비밀번호 입력). 명령은 서버 SSH 창에 붙여 넣는다. `<...>`는 바꿔 넣을 곳.
 
 ## 0. 서버 만들기 (OCI 콘솔, 사용자)
-1. OCI 가입(Always Free). 홈 지역은 서울 또는 춘천.
+1. OCI 가입(Always Free). 홈 지역은 일본으로 정함(2026-12-01, 나중에 못 바꿈). A1 자리가 없으면 1 OCPU/6GB로.
 2. 컴퓨트 → 인스턴스 → 인스턴스 생성
    - 이미지: **Canonical Ubuntu 24.04** (aarch64)
    - 모양(Shape): **VM.Standard.A1.Flex**, OCPU **2**, 메모리 **12GB** — 옆에 **Always Free 적격** 표시가 있는지 본다
