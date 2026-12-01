@@ -242,7 +242,7 @@ EOS
 chmod +x "$FB/schtasks.exe"
 echo 333 > "$T/win/agent.pid"; echo 333 > "$T/alive"
 c22=$(commit scripts/agent.py 'agent v22')
-PATH="$FB:$PATH" AGENT_PIDFILE='%LOCALAPPDATA%\import-auto\agent.pid' DEPLOY_REF=$c22 timeout 120 sh "$DEPLOY" > "$T/out22" 2>&1; rc=$?
+PATH="$FB:$PATH" AGENT_PIDFILE="$T/win/agent.pid" DEPLOY_REF=$c22 timeout 120 sh "$DEPLOY" > "$T/out22" 2>&1; rc=$?
 [ $rc -ne 0 ] && grep -q '재시작 실패' "$T/out22" && grep -q 'taskkill /PID 333 /F' "$T/win.log" && ok "옛 PID 끄고, 새 PID 없으면 실패" || { bad "rc=$rc"; cat "$T/out22"; }
 
 echo

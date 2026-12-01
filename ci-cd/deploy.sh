@@ -330,9 +330,11 @@ list_agent_pids() {
   printf '%s\n' "$_out" | grep -F -- "$AGENT_CMDLINE" || true
 }
 
-# 연결기 PID 파일(AGENT_PIDFILE): Windows 경로를 WSL 경로로. cmd.exe가 %변수%를 펼친다(UNC 경고를 피해 /mnt/c에서)
+# 연결기 PID 파일(AGENT_PIDFILE): /로 시작하면 WSL 경로 그대로(권장, 예: /mnt/c/ProgramData/infra-deploy/ruda-agent.pid).
+# 아니면 Windows 경로로 보고 cmd.exe가 %변수%를 펼친다(2026-12-02 노트북 러너에서 %LOCALAPPDATA%가 안 풀렸음)
 agent_pidfile_path() {
   [ -n "$AGENT_PIDFILE" ] || return 0
+  case "$AGENT_PIDFILE" in /*) printf '%s\n' "$AGENT_PIDFILE"; return 0 ;; esac
   _w=$(cd /mnt/c 2>/dev/null; timeout 20 cmd.exe /c "echo $AGENT_PIDFILE" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
   case "$_w" in ''|*%*) return 0 ;; esac
   wslpath -u "$_w" 2>/dev/null || true
@@ -358,6 +360,7 @@ if [ "$do_agent" = 1 ]; then
     # schtasks /End는 자식 python은 못 끈다 → 명령줄로 골라 끈다.
     pidfile=$(agent_pidfile_path)
     old_pid=$(read_pid "$pidfile")
+    [ -n "$AGENT_PIDFILE" ] && say "PID 파일: ${pidfile:-경로를 못 풂($AGENT_PIDFILE)}, 지금 PID: ${old_pid:-없음}"
     schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
     if [ -n "$old_pid" ] && pid_alive "$old_pid"; then
       pids=$old_pid  # PID 파일로 찾음(PowerShell·wmic 없이)
