@@ -1,0 +1,28 @@
+# CI/CD (cicd 담당, 2026-12-01)
+
+## 목표
+push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스크톱 복붙을 없앤다. 루다(import-auto) 먼저, 잘 되면 써봄(blog-auto).
+
+## 알아 둘 사실
+- 저장소: `oldcozy/import-auto`, `oldcozy/blog-auto`, 지금 **공개**(행사 뒤 비공개로 돌림). GitHub 개인 계정이라 러너는 저장소마다 등록한다(같은 노트북 WSL에 러너 두 벌, 같은 방식으로).
+- 노트북: Windows, 램 12GB. WSL Ubuntu(virtioproxy, Docker Engine). PowerShell이 잘 안 켜져서 cmd와 WSL `sh`만 쓴다.
+- 루다 노트북 경로 `D:\prod\ruda`(WSL `/mnt/d/prod/ruda`), compose 이름 `import-auto`. 지금 배포 명령:
+  `cd /d D:\prod\ruda & git pull --ff-only & wsl -d Ubuntu --cd /mnt/d/prod/ruda -- sh scripts/server/setup.sh https://ruda.oldcozy.com`
+  (`scripts/server/setup.sh`: .env 채움, `docker compose build`, `up -d`, health 확인. 끝에 `PUBLISH_HOST: 0.0.0.0`이 나와야 함)
+- 루다 연결기: Windows 작업 스케줄러 "import-auto 연결기" → `scripts\server\run_agent.cmd`(꺼지면 30초 뒤 다시 켜는 반복, `python scripts\agent.py serve`). 기록 `%LOCALAPPDATA%\import-auto\agent.log`. `scripts/*.py`가 바뀌면 연결기를 다시 켜야 새 코드가 돈다(2026-11-30 이걸 빼먹어 물건별 도착이 옛 코드로 보였음). 써봄 연결기 파이썬도 같은 노트북에 있으니 **python을 통째로 죽이지 말 것**.
+- 루다 작업 줄: 백엔드 `jobs` 표(status queued/running). 배포 전 running이 끝나길 기다린다(예: `docker compose exec -T backend python -c ...`로 running 수 세기). 60분 넘게 running이면 서버가 needs_check로 정리한다.
+- 써봄: 노트북 `D:\prod\app`, 배포 `scripts/server/deploy.ps1`(진행 중 작업 대기·pull·바뀐 곳만 빌드·연결기 재시작). 읽기만 해서 참고한다.
+- 루다 테스트: 백엔드 `cd backend && python -X utf8 -m pytest -q -p no:cacheprovider`(Python 3.12, `requirements-dev.txt`), 프런트 `cd frontend && npm ci && npm run typecheck`(Node 22). 백엔드 약 1분.
+
+## 할 일
+1. `ci-cd/templates/import-auto/ci.yml`: push(main)·PR에서 GitHub 서버(ubuntu-latest)로 백엔드 테스트·프런트 타입 검사.
+2. `ci-cd/templates/import-auto/deploy.yml`: CI 통과 뒤(같은 워크플로의 needs 또는 workflow_run, 단 main push일 때만) `runs-on: [self-hosted, ruda-laptop]`에서 공통 `deploy.sh` 실행. `concurrency`로 배포 하나씩. `pull_request` 계열에서는 절대 자체 러너 안 씀.
+3. `ci-cd/deploy.sh`(공통, WSL sh): 인자/설정으로 앱(경로, compose, health URL, 연결기 작업 이름, 진행 중 작업 세는 명령)을 받는다. 순서: 작업 대기(최대 N분) → `git fetch && git merge --ff-only` → 바뀐 파일 목록 → 앱 setup/compose → health 확인(실패면 실패로 끝냄) → `scripts/` 바뀌었으면 연결기만 골라 다시 켜기(Windows interop `schtasks.exe`/`taskkill.exe`, 해당 연결기 프로세스만) → 요약 출력.
+   - 줄바꿈 함정: 노트북 저장소에서 `.cmd`는 CRLF(`.gitattributes`). 배포가 작업 트리를 더럽히지 않게.
+4. `ci-cd/RUNNER.md`: 노트북 WSL에 러너 설치·서비스 등록 순서(사용자가 GitHub 화면에서 토큰을 받아 직접 입력), 라벨 `ruda-laptop`/`sseobom-laptop`, 러너 사용자 권한(docker 그룹), WSL이 다시 켜져도 러너가 뜨게(systemd), 공개 저장소 주의(Settings → Actions → fork PR 승인 필요).
+5. 써봄용은 루다가 잘 돈 뒤 `ci-cd/templates/blog-auto/`에 만든다(써봄 deploy.ps1 동작을 deploy.sh 설정으로 옮김).
+
+## 끝났다고 볼 증거
+- 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
+- RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.
+- 실제 노트북 확인은 안 됨을 보고에 적는다.
