@@ -30,7 +30,7 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [ ] 5 써봄 틀(루다가 실제로 잘 돈 뒤)
 - [x] watchdog 약속(12-01, main b3fa9d0 합친 뒤): 받기 직전~끝까지 `/mnt/c/ProgramData/infra-deploy/deploying`(app·started·pid), trap으로 실패·취소에도 지움, 1분마다 시각 새로 고침(watchdog 30분 규칙). 진행 중 작업 수는 `BUSY_APP` → `laptop/watchdog/busy-count.sh` 하나로.
 - 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱 14경우). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
-- 실제 노트북 확인은 아직 안 함(RUNNER.md 6번 시험 배포 뒤 이 줄을 고친다).
+- 노트북 러너 ruda-laptop 등록·서비스·Windows 명령 확인 끝(2026-12-01). import-auto에 워크플로 넣음(52a3d4e). 첫 실제 배포 결과는 HANDOFF에.
 
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).

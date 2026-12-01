@@ -67,7 +67,7 @@ $ git fetch origin main && echo fetch-OK
 
 1. GitHub에서 `https://github.com/oldcozy/import-auto/settings/actions/runners/new` 열기
    (Settings → Actions → Runners → **New self-hosted runner**) → **Linux**, **x64** 선택.
-2. 화면의 **Download** 칸 명령을 WSL에 붙여 넣는다. 폴더만 아래처럼 바꾼다(버전·해시는 화면 것을 그대로).
+2. 화면의 **Download** 칸 명령을 **WSL 안에서**(cmd 아님, 프롬프트 `young@...:~$`) 한 줄씩 붙여 넣는다. `config.sh`가 `Libicu's dependencies is missing`이면 cmd에서 `wsl -d Ubuntu -u root --cd /home/young/actions-runner/ruda -- ./bin/installdependencies.sh` 뒤 다시. 폴더만 아래처럼 바꾼다(버전·해시는 화면 것을 그대로).
    ```sh
    $ mkdir -p ~/actions-runner/ruda && cd ~/actions-runner/ruda
    $ curl -o actions-runner-linux-x64-<버전>.tar.gz -L <화면의 주소>
@@ -88,6 +88,7 @@ $ git fetch origin main && echo fetch-OK
 $ cd ~/actions-runner/ruda
 $ sudo ./svc.sh install "$(id -un)"
 $ sudo ./svc.sh start
+# WSL 비밀번호를 모르면 cmd에서: wsl -d Ubuntu -u root --cd /home/young/actions-runner/ruda -- sh -c "./svc.sh install young && ./svc.sh start"
 $ sudo ./svc.sh status          # active (running) 이 보여야 한다
 $ systemctl is-enabled "actions.runner.oldcozy-import-auto.ruda-laptop.service"   # enabled
 ```
@@ -100,10 +101,14 @@ $ systemctl is-enabled "actions.runner.oldcozy-import-auto.ruda-laptop.service" 
 배포는 WSL에서 Windows 명령(`curl.exe`, `schtasks.exe`, `taskkill.exe`, `powershell.exe`)을 부른다.
 systemd 서비스에서는 이게 안 될 때가 있어 `deploy.sh`가 `/run/WSL/*_interop`를 잡아 쓴다. 같은 조건으로 확인:
 
-```sh
-$ sudo systemd-run --uid="$(id -u)" --pipe --wait sh -c \
-    'export WSL_INTEROP=$(ls -t /run/WSL/*_interop | head -n 1); cmd.exe /c ver; curl.exe -s -m 5 http://127.0.0.1:8100/api/health'
+노트북 **cmd**에서(비밀번호 없이 root로, `--exec`라서 `$( )`가 안쪽에서 풀린다. 2026-12-01 실제로 된 명령):
+
 ```
+wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$(cat /home/young/actions-runner/ruda/.path); export PATH; WSL_INTEROP=$(ls -t /run/WSL/*_interop | head -n 1); export WSL_INTEROP; cmd.exe /c ver; curl.exe -s -m 5 http://127.0.0.1:8100/api/health"
+```
+
+- `wsl -- ...`(셸 거침)로 치면 `$( )`가 바깥에서 먼저 풀려 PATH가 공백(`Program Files`)에서 끊긴다.
+- 러너 서비스의 PATH는 등록 때 저장된 `.path`다(Windows 경로 포함). UNC 경로 안내(깨진 글자)는 무시해도 된다.
 
 `Microsoft Windows [Version ...]`와 health 응답(`...true...`)이 나오면 된다. 안 나오면 그 출력을 보여 준다.
 
