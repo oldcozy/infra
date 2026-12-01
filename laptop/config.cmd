@@ -1,0 +1,36 @@
+@echo off
+rem 노트북 쪽 감시 스크립트가 같이 쓰는 설정. 비밀값은 넣지 않는다.
+rem 경로·이름이 노트북과 다르면 여기만 고친다. 이미 환경변수로 정해져 있으면 그 값을 쓴다(시험용).
+
+rem windows_exporter textfile 폴더(install-exporter.cmd의 TEXTFILE_DIRS와 같아야 한다)
+if not defined METRICS_DIR set "METRICS_DIR=C:\ProgramData\infra-metrics"
+rem 기록(watchdog.log, memory.log, 상태 파일)
+if not defined STATE_DIR set "STATE_DIR=%LOCALAPPDATA%\infra-watchdog"
+rem 배포 중 표시 파일. 있으면 watchdog은 다시 켜기를 쉰다(최대 DEPLOY_MAX_PAUSE분). 배포(deploy.sh)가 만들고 지운다.
+rem WSL에서 보면 /mnt/c/ProgramData/infra-deploy/deploying
+if not defined DEPLOY_FLAG set "DEPLOY_FLAG=C:\ProgramData\infra-deploy\deploying"
+
+if not defined WSL_DISTRO set "WSL_DISTRO=Ubuntu"
+rem 시험할 때만 가짜로 바꾼다(빈칸 없는 경로)
+if not defined WSL_EXE set "WSL_EXE=wsl.exe"
+
+rem 루다(import-auto)
+if not defined RUDA_HEALTH set "RUDA_HEALTH=http://127.0.0.1:8100/api/health"
+if not defined RUDA_DIR set "RUDA_DIR=/mnt/d/prod/ruda"
+if not defined RUDA_SERVICE set "RUDA_SERVICE=backend"
+
+rem 써봄(blog-auto)
+if not defined SSEOBOM_HEALTH set "SSEOBOM_HEALTH=http://127.0.0.1:8000/health"
+if not defined SSEOBOM_DIR set "SSEOBOM_DIR=/mnt/d/prod/app"
+if not defined SSEOBOM_SERVICE set "SSEOBOM_SERVICE=backend"
+
+rem watchdog 기준(1분마다 돈다고 보고 '연속 실패 횟수 = 분')
+rem   RESTART_AFTER분 실패 → 그 앱 컨테이너 다시 띄움(WSL 안에서는 응답하면 Windows 중계 꼬임으로 보고 WSL 다시 켜기로)
+rem   WSL_AFTER분 실패 → WSL 다시 켬. 진행 중 작업이 있으면 BUSY_MAX_WAIT분까지 기다림
+if not defined RESTART_AFTER set "RESTART_AFTER=3"
+if not defined WSL_AFTER set "WSL_AFTER=12"
+if not defined BUSY_MAX_WAIT set "BUSY_MAX_WAIT=30"
+if not defined DEPLOY_MAX_PAUSE set "DEPLOY_MAX_PAUSE=30"
+rem WSL을 다시 켠 뒤 이 횟수(분) 동안은 'WSL 응답 없음'으로 또 다시 켜지 않는다(켜지는 중일 수 있음)
+if not defined WSL_COOLDOWN set "WSL_COOLDOWN=5"
+exit /b 0

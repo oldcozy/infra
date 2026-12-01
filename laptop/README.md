@@ -1,0 +1,76 @@
+# 서버 노트북 쪽 감시
+
+서버 노트북(Windows)에 세 가지를 둔다. OCI Prometheus가 Tailscale로 가져간다(노트북은 인터넷에 문을 열지 않음).
+
+| 무엇 | 파일 | 언제 |
+|---|---|---|
+| windows_exporter(CPU·메모리·디스크 + textfile) | `install-exporter.cmd`가 설치 | 서비스, 늘 |
+| 안쪽 확인: Windows → `127.0.0.1:8100/api/health`(루다)·`127.0.0.1:8000/health`(써봄) | `inside-check.cmd` → `inside.prom` | 1분마다 |
+| watchdog 하나: WSL 굳음·health 실패 → 다시 띄움/다시 켬 | `watchdog\watchdog.cmd` → `watchdog.prom` | 1분마다 |
+| 메모리 기록·연결기 켜 두기 | `watchdog\agents-memory.ps1` → `memory.log`, `agents.prom` | 5분마다 |
+
+설정(경로·주소·기준 분)은 `config.cmd` 한 곳. watchdog 규칙과 써봄 watchdog에서 옮기는 순서는 `watchdog\README.md`.
+
+> 명령은 **cmd**에 붙여 넣는다(PowerShell 아님). "관리자"라고 적힌 곳만 관리자 권한 cmd.
+
+## 할 일(순서대로, 사용자)
+
+### 1. infra 받기 (보통 cmd)
+빈칸 없는 경로에 둔다(작업 스케줄러 명령이 짧고 단순해짐).
+```
+git clone https://github.com/oldcozy/infra.git D:\prod\infra
+```
+이미 있으면 `cd /d D:\prod\infra && git pull`.
+
+### 2. windows_exporter 설치·방화벽 (관리자 cmd)
+시작 → `cmd` 오른쪽 클릭 → 관리자 권한으로 실행:
+```
+D:\prod\infra\laptop\install-exporter.cmd
+```
+하는 일: `C:\ProgramData\infra-metrics` 폴더(일반 사용자 쓰기 권한) → windows_exporter 0.32.1 MSI 받기 → SHA256 확인 → 설치(포트 9182, textfile 켬) → 방화벽 규칙 "windows_exporter (Tailscale)"(9182, 원격 100.64.0.0/10만).
+
+확인:
+```
+sc query windows_exporter
+curl.exe -s http://127.0.0.1:9182/metrics | findstr /b windows_exporter_build_info
+netsh advfirewall firewall show rule name="windows_exporter (Tailscale)"
+```
+`STATE : 4 RUNNING`, `windows_exporter_build_info{...} 1`, 규칙의 원격 IP `100.64.0.0/10`이면 된다.
+
+### 3. 써봄 watchdog 끄기 (보통 cmd)
+두 watchdog이 같이 돌면 둘 다 `wsl --shutdown`을 할 수 있다. 새 것을 켜기 **전에** 옛 것을 끈다. → `watchdog\README.md`의 "옮기는 순서" 1~2.
+
+### 4. 작업 등록 (보통 cmd, Aside를 쓰는 그 계정)
+```
+D:\prod\infra\laptop\install-tasks.cmd
+schtasks /run /tn "infra 안쪽 확인"
+schtasks /run /tn "infra watchdog"
+schtasks /run /tn "infra 메모리·연결기"
+```
+1~2분 뒤 확인:
+```
+type C:\ProgramData\infra-metrics\inside.prom
+type C:\ProgramData\infra-metrics\watchdog.prom
+type C:\ProgramData\infra-metrics\agents.prom
+type "%LOCALAPPDATA%\infra-watchdog\memory.log"
+curl.exe -s http://127.0.0.1:9182/metrics | findstr "laptop_inside_up windows_textfile_mtime"
+```
+`laptop_inside_up{...} 1`이 둘, `laptop_watchdog_wsl_ok 1`이면 된다. `watchdog.log`는 일이 있을 때만 줄이 생긴다(처음엔 없을 수 있음).
+
+창이 1분마다 번쩍이면(`conhost --headless`가 안 먹는 Windows): `schtasks /query /tn "infra watchdog" /v /fo list`로 동작을 보고 알려 주세요.
+
+### 5. OCI에서 확인
+`monitor/SETUP.md` 7절. 그라파나 **서버 노트북** 대시보드의 "노트북", "안쪽 확인"이 초록이면 끝.
+
+## 되돌리기
+```
+schtasks /change /tn "infra watchdog" /disable
+schtasks /change /tn "infra 안쪽 확인" /disable
+schtasks /change /tn "infra 메모리·연결기" /disable
+```
+그다음 `watchdog\README.md`의 "되돌리기"로 써봄 watchdog을 다시 켠다. windows_exporter는 설정 → 앱에서 제거, 방화벽 규칙은 `netsh advfirewall firewall delete rule name="windows_exporter (Tailscale)"`(관리자).
+
+## 남기는 파일
+- `C:\ProgramData\infra-metrics\*.prom` — windows_exporter가 읽음(매번 덮어씀)
+- `%LOCALAPPDATA%\infra-watchdog\` — `watchdog.log`(1MB 넘으면 `watchdog.prev.log`로), `memory.log`(1MB 넘으면 `memory.prev.log`로), 숫자 하나짜리 상태 파일들
+이 밖의 파일은 지우거나 옮기지 않는다.

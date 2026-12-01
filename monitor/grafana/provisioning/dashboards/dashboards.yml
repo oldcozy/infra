@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: infra
+    folder: 서버 노트북
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false   # 화면에서 고친 것은 저장되지 않는다. 바꾸려면 grafana/dashboards/*.json을 고쳐 커밋
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards

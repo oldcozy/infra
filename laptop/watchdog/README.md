@@ -1,0 +1,77 @@
+# watchdog 하나로 (루다 + 써봄)
+
+`wsl --shutdown`은 루다·써봄을 함께 끊는다. 그래서 **이 watchdog 한 곳에서만** 판단한다.
+써봄 `scripts/server/watchdog.ps1`(작업 "WSL 시작", 5분마다)의 동작을 그대로 가져오고 루다(8100, "import-auto 연결기")를 더했다. 써봄 저장소는 고치지 않는다.
+
+## 파일
+| 파일 | 하는 일 | 주기 |
+|---|---|---|
+| `watchdog.cmd` | WSL 굳음·앱 health → 컨테이너 다시 띄움 / WSL 다시 켬, `watchdog.prom` | 1분 ("infra watchdog") |
+| `wsl-bg.cmd` | `wsl.exe`를 뒤에서 돌려, 굳어도 watchdog이 기다리다 포기할 수 있게 하는 도우미 | watchdog이 부름 |
+| `busy-count.sh` | 진행 중 Aside·워커 작업 수(루다 `jobs.status='running'`, 써봄 deploy.ps1과 같은 SQL) | watchdog이 부름(WSL, root) |
+| `agents-memory.ps1` | `memory.log` 한 줄, 연결기 꺼져 있으면 켬, `agents.prom` | 5분 ("infra 메모리·연결기") |
+
+중요한 부분(WSL 살리기)은 cmd + `curl.exe`로 썼다(노트북 PowerShell이 잘 안 켜질 때도 돌게). 프로세스 명령줄·메모리를 읽는 부분만 PowerShell로 나눴다. 이쪽이 실패해도 WSL 살리기에는 영향이 없다.
+
+## 규칙 (1분마다)
+1. **배포 중이면 쉼**: `C:\ProgramData\infra-deploy\deploying` 파일이 있으면 다시 켜기를 하지 않는다(연속 실패 수도 0으로). 30분 넘게 남아 있으면 무시하고 감시(로그에 남김).
+2. **WSL 굳음**: `wsl -d Ubuntu --exec /bin/true`가 60초 안에 안 끝나면 → `wsl --shutdown` → 10초 → 다시 켬. 굳은 WSL 안의 DB는 못 읽으므로 이때는 진행 중 작업을 기다리지 않는다(써봄 watchdog과 같음). 다시 켠 뒤 5분은 'WSL 응답 없음'으로 또 다시 켜지 않는다(켜지는 중일 수 있음). WSL이 꺼져 있으면 이 확인이 WSL을 켠다(옛 "WSL 시작" 작업 몫).
+3. **앱 health**(Windows → 127.0.0.1, 연결기가 쓰는 길): 루다 `:8100/api/health`, 써봄 `:8000/health`. 연속 실패를 분으로 센다.
+   - **3분**: WSL 안에서 같은 주소를 불러 본다.
+     - WSL 안에서는 200 → 앱은 살아 있고 Windows 쪽 중계(virtioproxy)만 꼬인 것(2026-12-01 장애). 컨테이너를 다시 띄워도 안 풀리므로 **WSL 다시 켜기**로 간다.
+     - WSL 안에서도 실패 → 그 앱만 `docker compose up -d` + `docker compose restart backend`.
+   - **12분**: 그래도 안 되면 **WSL 다시 켜기**.
+4. **WSL 다시 켜기 전 진행 중 작업 기다림**: `busy-count.sh`로 루다·써봄의 진행 중 작업 수를 센다. 1개 이상이면 기다린다(1분마다 다시 셈, 최대 30분). 30분이 지나도 안 끝나면 다시 켜고 로그에 남긴다. 숫자를 못 읽은 앱(-1: 컨테이너 꺼짐·표 바뀜)은 0으로 본다(써봄 deploy.ps1과 같음).
+5. 기록: `watchdog.prom`(그라파나 "watchdog" 줄), `%LOCALAPPDATA%\infra-watchdog\watchdog.log`(일이 있을 때만 한 줄).
+
+5분마다(`agents-memory.ps1`):
+- `memory.log`에 써봄 watchdog과 **같은 형식**의 메모리 한 줄(커밋 90% 넘으면 `watchdog.log`에도, 1시간에 한 번).
+- 연결기: 써봄 "blog-auto 체험단 연결기"는 작업 상태가 Running이 아니면 켬(써봄 watchdog과 같음). 루다 "import-auto 연결기"는 작업이 창을 띄우고 바로 끝나서 상태로 알 수 없으므로, `run_agent.cmd` 루프나 `python scripts\agent.py serve` 프로세스가 없을 때만 켠다. 배포 중 표시가 있으면 건드리지 않는다.
+
+기준 분·경로는 `..\config.cmd`.
+
+## 써봄 watchdog과 달라진 점
+| | 써봄 watchdog.ps1 | 이 watchdog |
+|---|---|---|
+| 주기 | 5분 | 1분(health·WSL), 5분(메모리·연결기) |
+| 앱 | 써봄 8000 | 루다 8100 + 써봄 8000 |
+| health 주소 | `100.118.184.104:8000`(Tailscale IP) | `127.0.0.1`(연결기가 실제로 쓰는 길. 12-01 장애가 이 길에서만 보였음) |
+| 3분 실패 | 컨테이너 다시 띄움 | WSL 안에서 확인 → 중계 꼬임이면 WSL 다시 켬, 아니면 컨테이너 다시 띄움 |
+| WSL 다시 켜기 전 | 바로 | 진행 중 작업 기다림(최대 30분), 배포 중이면 쉼 |
+| 기록 위치 | `%LOCALAPPDATA%\blog-auto\` | `%LOCALAPPDATA%\infra-watchdog\` |
+
+## 옮기는 순서 (사용자, 보통 cmd)
+써봄 저장소 파일은 고치지 않는다. 작업 스케줄러만 바꾼다.
+1. 옛 작업이 무엇을 하는지 본다:
+   ```
+   schtasks /query /tn "WSL 시작" /v /fo list
+   ```
+   "실행할 작업(Task To Run)"에 `watchdog.ps1`이 있는지, 반복(5분)인지 확인한다. 다른 작업에서 `watchdog.ps1`을 부르는 게 있는지도 본다:
+   ```
+   schtasks /query /v /fo csv | findstr /i "watchdog.ps1"
+   ```
+2. 옛 watchdog을 끈다(지우지 않음, 되돌릴 수 있게):
+   ```
+   schtasks /change /tn "WSL 시작" /disable
+   ```
+   ("WSL 시작"이 로그인 때 WSL을 켜던 일은 새 watchdog이 1분 안에 대신한다.)
+3. `laptop\README.md` 4단계(`install-tasks.cmd`)로 새 작업을 등록하고 한 번씩 돌린다.
+4. 하루쯤 지켜본다: 그라파나 "watchdog" 줄, `%LOCALAPPDATA%\infra-watchdog\watchdog.log`, `memory.log`가 5분마다 늘어나는지.
+5. 써봄 메인 세션에 알린다: "watchdog은 infra로 옮겼고 '`WSL 시작`' 작업은 꺼 둠. 써봄 문서(SERVER_SETUP)의 watchdog 설명을 infra `laptop/watchdog`로 바꿔 달라." (써봄 쪽 문서 수정은 써봄 메인이 한다.)
+
+## 되돌리기
+```
+schtasks /change /tn "infra watchdog" /disable
+schtasks /change /tn "WSL 시작" /enable
+```
+(`infra 메모리·연결기`도 끄려면 같은 방법. 옛 watchdog이 메모리·연결기를 다시 맡는다.)
+
+## 배포(cicd)와의 약속
+- 배포(`ci-cd/deploy.sh`)는 시작할 때 `/mnt/c/ProgramData/infra-deploy/deploying` 파일을 만들고 끝나면(실패해도) 지운다. 있는 동안 watchdog은 컨테이너·WSL을 다시 띄우지 않고, 연결기도 켜지 않는다. 30분 넘게 남으면 watchdog은 무시한다.
+- 진행 중 작업 수는 `laptop/watchdog/busy-count.sh <루다 폴더> <써봄 폴더>`(출력 "루다 써봄")를 같이 쓸 수 있다. 앱의 표 이름이 바뀌면 이 파일 하나만 고친다.
+- `wsl --shutdown`은 deploy.sh가 하지 않는다(여기서만).
+
+## 이 PC에서 해 본 시험 (실제 노트북 아님)
+가짜 `wsl`(`WSL_EXE`를 시험용 cmd로 바꿈)과 로컬 HTTP 서버로 돌려 봄:
+중계 꼬임 3분 → 진행 중 작업 1개라 기다림 → 0개 되자 WSL 다시 켬 / 배포 표시 있으면 쉼 / WSL 안에서도 실패면 컨테이너 다시 띄움 / WSL이 60초 굳으면 다시 켬, 5분 안에 또 굳으면 지켜보기만.
+실제 노트북의 `wsl.exe`·docker·작업 스케줄러에서는 아직 안 돌려 봤다.

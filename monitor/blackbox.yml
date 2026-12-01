@@ -1,0 +1,24 @@
+# 바깥 주소 확인. 두 앱 모두 Cloudflare Access 앞이라 쿠키 없이 부르면
+#   /                     → 302(로그인 화면으로 보냄)  = 터널·Access가 살아 있음
+#   ruda의 /manifest.webmanifest, /icon-192.png → 200  = 터널 뒤 프런트까지 살아 있음
+# 리다이렉트를 따라가지 않고 그 상태코드 자체를 본다.
+modules:
+  http_302:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      follow_redirects: false
+      valid_status_codes: [302]
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: true
+
+  http_200:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      follow_redirects: false
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: true
