@@ -14,7 +14,7 @@
 ## 앱 쪽 사실이 바뀌면 deploy.yml env를 같이 고친다
 - 운영 폴더 `/mnt/d/prod/ruda`, 바깥 주소 `https://ruda.oldcozy.com`
 - health: WSL 안 `8100/api/health`(본문에 `true`)·`3100/login`, Windows 쪽 `8100/api/health`
-- 진행 중 작업 수: 백엔드 `jobs` 표 `status == 'running'` (`BUSY_CMD`)
+- 진행 중 작업 수: `BUSY_APP: ruda` → infra `laptop/watchdog/busy-count.sh`(watchdog과 같은 것, `jobs.status = 'running'`). 표가 바뀌면 그 파일만 고친다
 - 연결기: 작업 스케줄러 `import-auto 연결기`, python 명령줄에 `scripts\agent.py serve`
 - 연결기 코드로 보는 파일: `scripts/*.py`, `scripts/server/run_agent.cmd`
 

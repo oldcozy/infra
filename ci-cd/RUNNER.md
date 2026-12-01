@@ -118,7 +118,9 @@ $ sudo systemd-run --uid="$(id -u)" --pipe --wait sh -c \
    - 기록에 "받을 커밋", "(dry-run) sh -c ...", "(dry-run) curl ..."이 나오고 초록이면 러너·권한·git이 맞다.
 2. 같은 화면에서 `dry_run` 없이 Run(새 커밋이 없으면 "새 커밋 없음" + health 확인만 한다).
 3. 그다음부터는 main에 push하면 CI(테스트) → 통과 시 Deploy가 자동으로 돈다.
-   - 진행 중 Aside 작업(`jobs.status = running`)이 있으면 최대 70분 기다린다. 그래도 안 끝나면 배포하지 않고 실패로 끝난다.
+   - 진행 중 Aside 작업(`jobs.status = running`, watchdog과 같은 `laptop/watchdog/busy-count.sh`로 셈)이 있으면 최대 70분 기다린다. 그래도 안 끝나면 배포하지 않고 실패로 끝난다.
+   - 받기부터 끝날 때까지 `C:\ProgramData\infra-deploy\deploying` 표시 파일이 있다(앱 이름·시각). 그동안 watchdog은 WSL·컨테이너를 다시 켜지 않는다.
+     배포가 끝나면(실패·취소여도) 지워진다. 남아 있는데 Actions에 도는 Deploy가 없으면 지워도 된다(30분 지나면 watchdog도 무시).
    - `scripts/*.py`나 `scripts/server/run_agent.cmd`가 바뀌면 "import-auto 연결기"만 다시 켠다(써봄 연결기는 안 건드림).
 
 배포 기록: Actions의 Deploy 실행 → "배포" 단계, 그리고 실행 요약(Summary)의 "ruda 배포" 표.
@@ -130,6 +132,8 @@ cd /d D:\prod\ruda & git pull --ff-only & wsl -d Ubuntu --cd /mnt/d/prod/ruda --
 ```
 
 러너가 같은 때 배포 중이면 겹치지 않게, Actions에 진행 중인 Deploy가 없는지 먼저 본다.
+손 배포 중에는 watchdog이 WSL을 다시 켜지 않게 먼저 `type nul > C:\ProgramData\infra-deploy\deploying`, 끝나면 `del C:\ProgramData\infra-deploy\deploying`.
+(폴더가 없으면 먼저 `mkdir C:\ProgramData\infra-deploy`)
 
 ## 8. 러너 멈추기·지우기
 

@@ -45,7 +45,9 @@ base_env() {
   export AGENT_PATHS_REGEX='^scripts/[^/]+\.py$|^scripts/server/run_agent\.cmd$'
   export AGENT_TASK='fake 연결기' AGENT_CMDLINE='scripts\agent.py serve'
   export LOCK_FILE="$T/deploy.lock"
-  unset DEPLOY_REF BUSY_CMD FORCE NO_WAIT DRY_RUN WIN_HEALTH_URLS WIN_HEALTH_RESTART WAIT_MAX_MIN WAIT_INTERVAL_SEC GITHUB_STEP_SUMMARY
+  # 배포 중 표시는 시험 폴더에(이 PC의 C:\ProgramData를 건드리지 않게)
+  export DEPLOY_FLAG="$T/flagdir/deploying" DEPLOY_FLAG_TOUCH_SEC=1
+  unset DEPLOY_REF BUSY_CMD BUSY_APP BUSY_COUNT_SH FORCE NO_WAIT DRY_RUN WIN_HEALTH_URLS WIN_HEALTH_RESTART WAIT_MAX_MIN WAIT_INTERVAL_SEC GITHUB_STEP_SUMMARY
 }
 head_prod() { git -C "$T/prod" rev-parse HEAD; }
 runs() { [ -f "$T/setup.log" ] && grep -c . "$T/setup.log" || echo 0; }
@@ -80,12 +82,13 @@ base_env; c3=$(commit backend/app.py v3); c4=$(commit backend/app.py v4)
 DEPLOY_REF=$c3 sh "$DEPLOY" > "$T/out5" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(head_prod)" = "$c3" ] && ok "c3까지만 받음(c4는 CI 뒤 따로)" || { bad "rc=$rc"; cat "$T/out5"; }
 
-echo "6. 진행 중 작업 1개 → 0개가 될 때까지 기다림"
-base_env; echo 2 > "$T/busy"
-export BUSY_CMD="n=\$(cat $T/busy); echo \$n; [ \$n -gt 0 ] && echo \$((n-1)) > $T/busy; true" WAIT_INTERVAL_SEC=1
+echo "6. 진행 중 작업 1개 → 0개가 될 때까지 기다림(기다리는 동안은 배포 중 표시 없음)"
+base_env; echo 2 > "$T/busy"; rm -f "$T/flag_while_wait"
+export BUSY_CMD="[ -f '$DEPLOY_FLAG' ] && echo yes >> $T/flag_while_wait; n=\$(cat $T/busy); echo \$n; [ \$n -gt 0 ] && echo \$((n-1)) > $T/busy; true" WAIT_INTERVAL_SEC=1
 DEPLOY_REF=$c4 sh "$DEPLOY" > "$T/out6" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c '진행 중 작업 [0-9]*개 → 기다려요' "$T/out6")" = 2 ] && [ "$(head_prod)" = "$c4" ] \
   && ok "두 번 기다린 뒤 배포" || { bad "rc=$rc"; cat "$T/out6"; }
+[ ! -f "$T/flag_while_wait" ] && ok "기다리는 동안 표시 없음" || bad "기다리는 동안 표시가 있었음"
 
 echo "7. 진행 중 작업이 안 끝남(WAIT_MAX_MIN=0) → 배포 안 하고 실패"
 base_env; c5=$(commit backend/app.py v5); before=$(head_prod); n0=$(runs)
@@ -105,6 +108,7 @@ git -C "$T/prod" checkout -q -- backend/app.py
 echo "10. health 실패 → 실패로 끝남"
 base_env; HEALTH_URLS="http://127.0.0.1:$PORT/api/health|nope" DEPLOY_REF=$c6 sh "$DEPLOY" > "$T/out10" 2>&1; rc=$?
 [ $rc -ne 0 ] && grep -q '::error::health 확인 실패' "$T/out10" && ok "exit $rc" || { bad "rc=$rc"; cat "$T/out10"; }
+grep -q '배포 중 표시 만듦' "$T/out10" && [ ! -e "$DEPLOY_FLAG" ] && ok "실패해도 배포 중 표시 지움" || bad "표시가 남았거나 안 만들어짐"
 
 echo "11. 연결기 코드(.py, .cmd) 변경 → 연결기 재시작 계획(dry-run), .cmd는 CRLF로 받고 작업 트리 깨끗"
 base_env; c7=$(commit scripts/agent.py 'agent v2'); (cd "$T/dev" && printf '@echo off\necho v2\n' > scripts/server/run_agent.cmd && git commit -qam cmd && git push -q origin main); c8=$(git -C "$T/dev" rev-parse HEAD)
@@ -136,6 +140,61 @@ base_env; c10=$(commit backend/app.py v10)
 sleep 0.5
 DEPLOY_REF=$c10 sh "$DEPLOY" > "$T/out14" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '다른 앱 배포가 진행 중' "$T/out14" && [ "$(head_prod)" = "$c10" ] && ok "기다린 뒤 배포" || { bad "rc=$rc"; cat "$T/out14"; }
+
+echo "15. 배포 중 표시: 받기~빌드 동안 있고(앱 이름·시각), 끝나면 지움"
+base_env; c11=$(commit backend/app.py v11); rm -f "$T/flag_seen"
+export SETUP_CMD="cat '$DEPLOY_FLAG' > $T/flag_seen 2>/dev/null; echo setup-ran >> $T/setup.log"
+DEPLOY_REF=$c11 sh "$DEPLOY" > "$T/out15" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '^app=fake$' "$T/flag_seen" 2>/dev/null && grep -q '^started=20' "$T/flag_seen" && ok "빌드 중 표시 있음(app=fake, started=...)" || { bad "rc=$rc"; cat "$T/out15"; }
+[ ! -e "$DEPLOY_FLAG" ] && ok "끝나고 지움" || bad "표시가 남음"
+
+echo "16. 오래 걸리는 빌드 → 표시 파일 시각을 계속 새로 고침(watchdog 30분 규칙)"
+base_env; c12=$(commit backend/app.py v12); rm -f "$T/refreshed"
+export SETUP_CMD="touch -d '2000-01-01 00:00' '$DEPLOY_FLAG'; sleep 3; [ \$(stat -c %Y '$DEPLOY_FLAG') -gt 1000000000 ] && echo yes > $T/refreshed; true"
+DEPLOY_REF=$c12 sh "$DEPLOY" > "$T/out16" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ -f "$T/refreshed" ] && [ ! -e "$DEPLOY_FLAG" ] && ok "시각 새로 고침, 끝나고 지움" || { bad "rc=$rc refreshed=$([ -f "$T/refreshed" ] && echo y || echo n)"; cat "$T/out16"; }
+
+echo "17. 배포 취소(GitHub 취소처럼 프로세스 그룹에 TERM) → 표시 지움"
+base_env; c13=$(commit backend/app.py v13)
+export SETUP_CMD="sleep 30"
+DEPLOY_REF=$c13 setsid sh "$DEPLOY" > "$T/out17" 2>&1 &
+dpid=$!
+for _ in $(seq 1 50); do [ -e "$DEPLOY_FLAG" ] && break; sleep 0.2; done
+[ -e "$DEPLOY_FLAG" ] && ok "빌드 중 표시 있음" || bad "표시가 안 생김"
+kill -TERM -- "-$dpid" 2>/dev/null || kill -TERM "$dpid"
+wait "$dpid"; rc=$?
+sleep 0.5
+[ $rc -ne 0 ] && [ ! -e "$DEPLOY_FLAG" ] && ok "취소(exit $rc) 뒤 표시 지움" || { bad "rc=$rc 표시=$([ -e "$DEPLOY_FLAG" ] && echo 남음 || echo 없음)"; cat "$T/out17"; }
+rm -f "$DEPLOY_FLAG"; git -C "$T/prod" reset -q --hard "$c13"
+
+echo "18. 표시 폴더를 못 만듦 → 경고하고 배포는 계속 / DEPLOY_FLAG 빈 값이면 표시 안 함"
+base_env; c14=$(commit backend/app.py v14)
+DEPLOY_FLAG=/proc/no-such/deploying DEPLOY_REF=$c14 sh "$DEPLOY" > "$T/out18" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '::warning::배포 중 표시를 못 만들었어요' "$T/out18" && ok "경고 후 배포" || { bad "rc=$rc"; cat "$T/out18"; }
+base_env; c15=$(commit backend/app.py v15)
+DEPLOY_FLAG= DEPLOY_REF=$c15 sh "$DEPLOY" > "$T/out18b" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -q '배포 중 표시' "$T/out18b" && ok "빈 값이면 표시 안 함" || { bad "rc=$rc"; cat "$T/out18b"; }
+
+echo "19. BUSY_APP: busy-count.sh(출력 '루다 써봄')에서 이 앱 칸만 씀"
+base_env; c16=$(commit backend/app.py v16)
+cat > "$T/fake-busy.sh" <<EOF
+echo "\$@" >> $T/busy-args
+echo "0 5"
+EOF
+BUSY_APP=ruda BUSY_COUNT_SH="$T/fake-busy.sh" DEPLOY_REF=$c16 sh "$DEPLOY" > "$T/out19" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '진행 중 작업 없음' "$T/out19" && grep -q "^$T/prod /nonexistent\$" "$T/busy-args" && ok "ruda = 첫 칸(0), 루다 폴더를 첫 인자로" || { bad "rc=$rc"; cat "$T/out19" "$T/busy-args"; }
+c17=$(commit backend/app.py v17); before=$(head_prod)
+BUSY_APP=sseobom BUSY_COUNT_SH="$T/fake-busy.sh" WAIT_MAX_MIN=0 DEPLOY_REF=$c17 sh "$DEPLOY" > "$T/out19b" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q '진행 중 작업 5개' "$T/out19b" && [ "$(head_prod)" = "$before" ] && ok "sseobom = 둘째 칸(5) → 기다림 초과로 안 받음" || { bad "rc=$rc"; cat "$T/out19b"; }
+BUSY_APP=nope DEPLOY_REF=$c17 sh "$DEPLOY" > "$T/out19c" 2>&1; rc=$?
+[ $rc -eq 2 ] && ok "BUSY_APP 잘못 → exit 2" || { bad "rc=$rc"; cat "$T/out19c"; }
+
+echo "20. BUSY_APP + 실제 laptop/watchdog/busy-count.sh(docker 없음/compose 없음 → -1 → 경고 후 진행)"
+base_env
+if [ -f "$HERE/../laptop/watchdog/busy-count.sh" ]; then
+  BUSY_APP=ruda DEPLOY_REF=$c17 sh "$DEPLOY" > "$T/out20" 2>&1; rc=$?
+  [ $rc -eq 0 ] && grep -q '::warning::진행 중 작업 수를 못 읽었어요' "$T/out20" && [ "$(head_prod)" = "$c17" ] && ok "실제 파일로 -1 → 경고 후 배포" || { bad "rc=$rc"; cat "$T/out20"; }
+else bad "laptop/watchdog/busy-count.sh 없음(main 합치기 전?)"; fi
 
 echo
 echo "결과: 통과 $PASS, 실패 $FAILN"

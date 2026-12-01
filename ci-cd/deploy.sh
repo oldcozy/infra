@@ -18,7 +18,9 @@
 #   SETUP_CMD*           APP_DIR에서 실행할 빌드·실행 명령 (예: sh scripts/server/setup.sh https://...)
 #   SETUP_SKIP_REGEX     바뀐 파일이 전부 이 정규식(grep -E)에 맞으면 SETUP_CMD를 건너뜀. 비면 항상 실행
 #   FORCE                1이면 새 커밋이 없어도 SETUP_CMD와 연결기 재시작을 함(수동 재배포)
-#   BUSY_CMD             진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 비면 기다리지 않음
+#   BUSY_APP             ruda 또는 sseobom: 진행 중 작업 수를 laptop/watchdog/busy-count.sh로 센다(watchdog과 같은 것)
+#   BUSY_COUNT_SH        busy-count.sh 경로. 기본: 이 파일 기준 ../laptop/watchdog/busy-count.sh
+#   BUSY_CMD             (BUSY_APP 대신) 진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 둘 다 비면 기다리지 않음
 #   WAIT_MAX_MIN         진행 중 작업을 기다릴 최대 분. 기본 70. 넘으면 배포하지 않고 실패
 #   WAIT_INTERVAL_SEC    기본 30
 #   NO_WAIT              1이면 기다리지 않음
@@ -29,11 +31,20 @@
 #   AGENT_PATHS_REGEX    바뀐 파일이 이 정규식에 맞으면 연결기를 다시 켬. 비면 안 함
 #   AGENT_TASK           Windows 작업 스케줄러 작업 이름 (예: import-auto 연결기)
 #   AGENT_CMDLINE        연결기 python 프로세스 명령줄에 들어 있는 글자(이것만 끔) (예: scripts\agent.py serve)
+#   DEPLOY_FLAG          배포 중 표시 파일. 기본 /mnt/c/ProgramData/infra-deploy/deploying (빈 값이면 안 만듦)
+#   DEPLOY_FLAG_TOUCH_SEC 표시 파일 시각을 새로 고치는 간격(초). 기본 60
+#
+# 배포 중 표시(watchdog과의 약속, laptop/watchdog/README.md "배포(cicd)와의 약속"):
+#   실제로 바꾸기 시작할 때(받기 직전) DEPLOY_FLAG를 만들고(앱 이름·시각·PID), 끝나거나 실패·취소돼도(trap) 지운다.
+#   있는 동안 watchdog은 컨테이너·WSL을 다시 띄우지 않고 연결기도 켜지 않는다. watchdog은 30분 넘은 표시를 무시하므로
+#   살아 있는 동안 DEPLOY_FLAG_TOUCH_SEC마다 파일 시각을 새로 고친다(배포가 죽으면 30분 뒤 자연히 무시됨).
+#   진행 중 작업·다른 앱 배포를 기다리는 동안은 아직 아무것도 안 바꿨으므로 표시하지 않는다.
 #
 # 지킬 것: 비밀값을 찍지 않는다. 작업 트리가 더러우면(커밋 안 된 변경) 아무것도 하지 않고 실패한다.
 #          python을 통째로 죽이지 않는다(AGENT_CMDLINE이 들어간 프로세스만). wsl --shutdown은 하지 않는다.
 
 set -eu
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 # ---------- 설정 읽기 ----------
 if [ $# -ge 1 ]; then
@@ -63,6 +74,10 @@ SETUP_CMD=${SETUP_CMD:-}
 SETUP_SKIP_REGEX=${SETUP_SKIP_REGEX:-}
 FORCE=${FORCE:-0}
 BUSY_CMD=${BUSY_CMD:-}
+BUSY_APP=${BUSY_APP:-}
+BUSY_COUNT_SH=${BUSY_COUNT_SH:-$SCRIPT_DIR/../laptop/watchdog/busy-count.sh}
+DEPLOY_FLAG=${DEPLOY_FLAG-/mnt/c/ProgramData/infra-deploy/deploying}
+DEPLOY_FLAG_TOUCH_SEC=${DEPLOY_FLAG_TOUCH_SEC:-60}
 WAIT_MAX_MIN=${WAIT_MAX_MIN:-70}
 WAIT_INTERVAL_SEC=${WAIT_INTERVAL_SEC:-30}
 NO_WAIT=${NO_WAIT:-0}
@@ -85,6 +100,15 @@ if [ -n "$AGENT_PATHS_REGEX" ] && { [ -z "$AGENT_TASK" ] || [ -z "$AGENT_CMDLINE
 fi
 [ -z "$missing" ] || { echo "설정이 비었어요:$missing" >&2; exit 2; }
 [ -d "$APP_DIR" ] || { echo "APP_DIR 폴더가 없어요: $APP_DIR" >&2; exit 2; }
+# 진행 중 작업 수: watchdog과 같은 busy-count.sh(출력 "루다 써봄")에서 이 앱 칸만 쓴다
+if [ -z "$BUSY_CMD" ] && [ -n "$BUSY_APP" ]; then
+  [ -f "$BUSY_COUNT_SH" ] || { echo "busy-count.sh가 없어요: $BUSY_COUNT_SH" >&2; exit 2; }
+  case "$BUSY_APP" in
+    ruda)    BUSY_CMD="sh '$BUSY_COUNT_SH' '$APP_DIR' /nonexistent | cut -d' ' -f1" ;;
+    sseobom) BUSY_CMD="sh '$BUSY_COUNT_SH' /nonexistent '$APP_DIR' | cut -d' ' -f2" ;;
+    *) echo "BUSY_APP은 ruda 또는 sseobom: $BUSY_APP" >&2; exit 2 ;;
+  esac
+fi
 
 # ---------- 도우미 ----------
 say()  { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -95,6 +119,38 @@ is_dry() { [ "$DRY_RUN" = 1 ]; }
 # 실행(드라이런이면 찍기만)
 run() { if is_dry; then say "(dry-run) $*"; else "$@"; fi; }
 g() { "$DEPLOY_GIT" "$@"; }
+
+# 배포 중 표시: 만들기·새로 고치기·지우기(끝·실패·취소 모두)
+FLAG_MADE=0
+FLAG_TOUCHER=""
+flag_on() {
+  [ -n "$DEPLOY_FLAG" ] || return 0
+  [ "$FLAG_MADE" = 1 ] && return 0
+  if is_dry; then say "(dry-run) 배포 중 표시 만들기: $DEPLOY_FLAG"; return 0; fi
+  if mkdir -p "$(dirname "$DEPLOY_FLAG")" 2>/dev/null \
+     && printf 'app=%s\nstarted=%s\npid=%s\n' "$APP_NAME" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$$" > "$DEPLOY_FLAG" 2>/dev/null; then
+    FLAG_MADE=1
+    say "배포 중 표시 만듦: $DEPLOY_FLAG (이 동안 watchdog은 WSL·컨테이너를 다시 켜지 않음)"
+    # 파일 시각 새로 고치기(watchdog은 30분 넘은 표시를 무시). touch -c: 지워졌으면 다시 만들지 않음
+    ( while sleep "$DEPLOY_FLAG_TOUCH_SEC"; do
+        [ -f "$DEPLOY_FLAG" ] || exit 0
+        touch -c "$DEPLOY_FLAG" 2>/dev/null || exit 0
+      done ) >/dev/null 2>&1 &
+    FLAG_TOUCHER=$!
+  else
+    warn "배포 중 표시를 못 만들었어요($DEPLOY_FLAG). 배포 중에 watchdog이 WSL을 다시 켤 수 있어요."
+  fi
+}
+flag_off() {
+  if [ -n "$FLAG_TOUCHER" ]; then kill "$FLAG_TOUCHER" 2>/dev/null || true; FLAG_TOUCHER=""; fi
+  if [ "$FLAG_MADE" = 1 ]; then rm -f "$DEPLOY_FLAG" 2>/dev/null || true; FLAG_MADE=0; fi
+}
+on_exit() { rc=$?; flag_off; exit "$rc"; }
+trap on_exit EXIT
+# dash는 신호로 끝날 때 EXIT trap을 안 부른다 → 신호를 exit로 바꿔 on_exit가 돌게(GitHub 취소 = INT/TERM)
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # systemd 서비스로 뜬 러너에는 WSL_INTEROP이 없어 Windows 명령(.exe)이 안 될 수 있다 → 가장 새 소켓을 잡는다
 if [ -z "${WSL_INTEROP:-}" ]; then
@@ -186,7 +242,10 @@ if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ]; then
   fi
 fi
 
-# ---------- 4. 받기 ----------
+# ---------- 4. 받기 (여기부터 실제로 바꾼다 → 배포 중 표시) ----------
+if [ "$same" = 0 ] || [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ -n "$WIN_HEALTH_RESTART" ]; then
+  flag_on
+fi
 if [ "$same" = 0 ]; then
   run g merge -q --ff-only "$new"
   if ! is_dry; then
@@ -318,4 +377,5 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 [ -z "$health_bad" ] || fail "health 확인 실패:$health_bad (docker compose logs 확인)"
 case "$agent_result" in 안\ 함|다시\ 켬|dry-run) ;; *) fail "배포는 됐지만 연결기 재시작 실패: $agent_result" ;; esac
+flag_off
 say "배포 끝 (경고 ${WARNINGS}개)"

@@ -28,6 +28,7 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [x] 3 `ci-cd/deploy.sh`: 환경 변수(또는 설정 파일) + `DRY_RUN`. 받을 커밋은 CI가 통과한 `head_sha`. 두 앱 배포는 노트북 잠금(flock)으로 하나씩. 연결기는 `schtasks /End` → 명령줄로 고른 python만 `taskkill` → `schtasks /Run` → 떴는지 확인.
 - [x] 4 `ci-cd/RUNNER.md`
 - [ ] 5 써봄 틀(루다가 실제로 잘 돈 뒤)
+- [x] watchdog 약속(12-01, main b3fa9d0 합친 뒤): 받기 직전~끝까지 `/mnt/c/ProgramData/infra-deploy/deploying`(app·started·pid), trap으로 실패·취소에도 지움, 1분마다 시각 새로 고침(watchdog 30분 규칙). 진행 중 작업 수는 `BUSY_APP` → `laptop/watchdog/busy-count.sh` 하나로.
 - 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱 14경우). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
 - 실제 노트북 확인은 아직 안 함(RUNNER.md 6번 시험 배포 뒤 이 줄을 고친다).
 
