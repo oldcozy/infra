@@ -6,7 +6,7 @@
 | 앱 | 저장소 | 러너 폴더(WSL) | 이름·라벨 | 운영 폴더 |
 |---|---|---|---|---|
 | 루다 | `oldcozy/import-auto` | `~/actions-runner/ruda` | `ruda-laptop` | `/mnt/d/prod/ruda` |
-| 써봄(나중) | `oldcozy/blog-auto` | `~/actions-runner/sseobom` | `sseobom-laptop` | `/mnt/d/prod/app` |
+| 써봄(10번) | `oldcozy/blog-auto` | `~/actions-runner/sseobom` | `sseobom-laptop` | `/mnt/d/prod/app` |
 
 - 명령은 노트북에서 **cmd** 또는 **WSL `sh`** 로 친다(PowerShell 안 씀). `$`로 시작하는 줄은 WSL 안에서 친다.
 - 러너 등록 토큰은 GitHub 화면에서 받아 **노트북 창에 직접** 붙여 넣는다. 채팅·문서·커밋에 넣지 않는다(1시간 뒤 만료되는 일회용).
@@ -126,7 +126,7 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$
    - 진행 중 Aside 작업(`jobs.status = running`, watchdog과 같은 `laptop/watchdog/busy-count.sh`로 셈)이 있으면 최대 70분 기다린다. 그래도 안 끝나면 배포하지 않고 실패로 끝난다.
    - 받기부터 끝날 때까지 `C:\ProgramData\infra-deploy\deploying` 표시 파일이 있다(앱 이름·시각). 그동안 watchdog은 WSL·컨테이너를 다시 켜지 않는다.
      배포가 끝나면(실패·취소여도) 지워진다. 남아 있는데 Actions에 도는 Deploy가 없으면 지워도 된다(30분 지나면 watchdog도 무시).
-   - `scripts/*.py`나 `scripts/server/run_agent.cmd`가 바뀌면 루다 연결기만 다시 켠다(써봄 연결기는 안 건드림). 연결기 번호 파일 `C:ProgramDatainfra-deployuda-agent.pid`의 python만 끄고, cmd 반복 창이 30초 뒤 다시 켠 새 번호를 확인한다. 반복 창이 없을 때만 작업을 켠다(작업은 `start`로 창만 띄우고 끝나서 켤 때마다 창이 늘어남, 2026-12-02).
+   - `scripts/*.py`나 `scripts/server/run_agent.cmd`가 바뀌면 루다 연결기만 다시 켠다(써봄 연결기는 안 건드림). 연결기 번호 파일 `C:\ProgramData\infra-deploy\ruda-agent.pid`의 python만 끄고, cmd 반복 창이 30초 뒤 다시 켠 새 번호를 확인한다. 반복 창이 없을 때만 작업을 켠다(작업은 `start`로 창만 띄우고 끝나서 켤 때마다 창이 늘어남, 2026-12-02).
 
 배포 기록: Actions의 Deploy 실행 → "배포" 단계, 그리고 실행 요약(Summary)의 "ruda 배포" 표.
 
@@ -151,15 +151,101 @@ $ ./config.sh remove --token <토큰>   # GitHub에서 지우기: Runners 화면
 
 ## 9. 저장소를 비공개로 돌릴 때 (행사 뒤)
 
-- `deploy.yml`은 `oldcozy/infra`의 `ci-cd/deploy.sh`를 받아 쓴다. infra도 비공개가 되면 기본 토큰으로 못 받는다:
+- `deploy.yml`은 `oldcozy/infra`의 `ci-cd/deploy.sh`를 받아 쓴다. **infra는 지금 비공개**라 기본 토큰으로 못 받는다(앱 저장소마다 비밀값이 있어야 한다):
   GitHub → Settings → Developer settings → Fine-grained token → 저장소 `oldcozy/infra`만, **Contents: Read-only** →
   import-auto(와 blog-auto)의 Settings → Secrets and variables → Actions → **New repository secret** 이름 `INFRA_READ_TOKEN`.
 - 노트북 WSL git이 비공개 저장소를 받으려면 인증이 필요하다. 가장 쉬운 길: `deploy.yml` env에 `DEPLOY_GIT: git.exe`
   (Windows git이 이미 로그인돼 있음).
 - 0번의 포크 PR 승인 설정은 비공개면 의미가 없지만 그대로 둬도 된다.
 
-## 10. 써봄(나중, 루다가 잘 돈 뒤)
+## 10. 써봄 러너 등록 (2026-12-02, 루다에서 실제로 된 명령을 써봄 이름으로 바꾼 것)
 
-같은 순서로 `~/actions-runner/sseobom`, 저장소 `https://github.com/oldcozy/blog-auto`, 이름·라벨 `sseobom-laptop`,
-운영 폴더 `/mnt/d/prod/app`. 워크플로 틀은 `ci-cd/templates/blog-auto/`(아직 없음)에 만든다.
-두 앱 배포가 같은 때 겹치면 `deploy.sh`가 노트북 잠금(`/tmp/oldcozy-laptop-deploy.lock`)으로 하나씩 돌린다.
+루다 러너와 같은 방식으로 한 벌 더 둔다: 폴더 `~/actions-runner/sseobom`, 이름·라벨 `sseobom-laptop`, 운영 폴더 `/mnt/d/prod/app`.
+아래는 전부 **노트북 cmd에 한 줄씩** 붙여 넣는다(여러 줄을 한꺼번에 붙이면 깨진다. PowerShell 아님).
+루다에서 된 명령에서 이름만 바꿨지만 **써봄 것으로는 아직 실제로 안 돌려 봤다**. 다르게 나오면 그 출력을 보여 준다.
+
+### 10-0. GitHub 화면 (먼저)
+1. `https://github.com/oldcozy/blog-auto/settings/actions` → **Fork pull request workflows from outside collaborators** → **Require approval for all external contributors** → Save
+2. 같은 화면 **Workflow permissions** → **Read repository contents and packages permissions** → Save
+3. `https://github.com/oldcozy/blog-auto/settings/secrets/actions` → **New repository secret** → 이름 `INFRA_READ_TOKEN`, 값은 `oldcozy/infra`만 읽는 토큰(Contents: Read-only, 9번). 루다에 넣은 값을 갖고 있지 않으면 새로 만든다.
+
+### 10-1. 운영 폴더를 WSL git으로 읽을 수 있는지
+
+```
+wsl -d Ubuntu --exec git config --global --add safe.directory /mnt/d/prod/app
+```
+```
+wsl -d Ubuntu --cd /mnt/d/prod/app --exec git status --short
+```
+```
+wsl -d Ubuntu --cd /mnt/d/prod/app --exec git fetch origin main
+```
+
+- 둘째 줄은 **아무것도 안 나와야** 한다(처음에는 몇 초 걸린다). 파일이 잔뜩 나오면 아무것도 고치지 말고 그 출력을 보여 준다(임시로는 써봄 `deploy.yml` env에 `DEPLOY_GIT: git.exe`).
+- 셋째 줄은 오류 없이 끝나면 된다.
+
+### 10-2. 러너 받기
+
+1. `https://github.com/oldcozy/blog-auto/settings/actions/runners/new` 열기 → **Linux**, **x64**. 이 화면은 토큰 때문에 계속 열어 둔다.
+2. 폴더 만들기:
+   ```
+   wsl -d Ubuntu --exec sh -c "mkdir -p ~/actions-runner/sseobom"
+   ```
+3. 루다 때 받은 묶음 파일이 남아 있는지 본다:
+   ```
+   wsl -d Ubuntu --exec sh -c "ls ~/actions-runner/ruda/*.tar.gz"
+   ```
+   - 파일 이름이 나오면 그것을 푼다(러너는 스스로 새 버전으로 올린다):
+     ```
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && tar xzf ~/actions-runner/ruda/actions-runner-linux-x64-*.tar.gz && ls config.sh"
+     ```
+   - `No such file`이면 화면 **Download** 칸의 `curl -o ...` 줄을 그대로 넣어 받는다(`<화면의 curl 줄>` 자리에):
+     ```
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && <화면의 curl 줄> && tar xzf ./actions-runner-linux-x64-*.tar.gz && ls config.sh"
+     ```
+   끝에 `config.sh`가 나오면 된다.
+
+### 10-3. 등록 (토큰은 화면 **Configure** 칸의 `--token` 뒤 값을 직접 붙여 넣는다. 채팅·문서에 넣지 않는다)
+
+```
+wsl -d Ubuntu --cd /home/young/actions-runner/sseobom --exec ./config.sh --unattended --url https://github.com/oldcozy/blog-auto --token <토큰> --name sseobom-laptop --labels sseobom-laptop --work _work --replace
+```
+
+- `Runner successfully added`·`Settings Saved`가 나오면 된다. 토큰은 1시간 뒤 못 쓴다(다시 받으면 됨).
+- `Libicu's dependencies is missing`이 나오면(루다 때 이미 깔아서 안 나올 것) 아래를 한 번 돌리고 다시:
+  ```
+  wsl -d Ubuntu -u root --cd /home/young/actions-runner/sseobom -- ./bin/installdependencies.sh
+  ```
+
+### 10-4. 서비스로 등록 (WSL이 다시 켜져도 러너가 뜨게)
+
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/sseobom -- sh -c "./svc.sh install young && ./svc.sh start"
+```
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/sseobom --exec ./svc.sh status
+```
+```
+wsl -d Ubuntu --exec systemctl is-enabled actions.runner.oldcozy-blog-auto.sseobom-laptop.service
+```
+
+- 둘째 줄에 `active (running)`, 셋째 줄에 `enabled`가 나오면 된다.
+- GitHub 화면 Settings → Actions → Runners에 `sseobom-laptop`이 **Idle**(초록)로 보이면 된다.
+
+### 10-5. 서비스 안에서 Windows 명령이 되는지 (4번과 같은 방식, 써봄 것)
+
+```
+wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$(cat /home/young/actions-runner/sseobom/.path); export PATH; WSL_INTEROP=$(ls -t /run/WSL/*_interop | head -n 1); export WSL_INTEROP; cmd.exe /c ver; curl.exe -s -m 5 -o /dev/null -w '%{http_code} ' http://127.0.0.1:8000/health; schtasks.exe /Query /TN 'blog-auto 체험단 연결기' /FO LIST"
+```
+
+- `Microsoft Windows [Version ...]`, `200`, 그리고 작업 정보(작업 이름·상태)가 나오면 된다. 읽기만 하는 명령이다(작업을 켜거나 끄지 않는다).
+- `200` 대신 `000`이면: Aside가 일하는 동안 이 노트북의 `127.0.0.1:8000`이 거부되는 일이 있다(배포는 `.env`의 연결기 주소를 먼저 본다). 잠시 뒤 다시 해 본다.
+- **작업 정보가 안 나오고 오류가 나오면 그 출력을 꼭 보여 준다.** 써봄 연결기 재시작은 `schtasks`로 작업을 끝내고 켜는데, 러너에서 `schtasks`가 되는지는 아직 실제로 본 적이 없다(루다는 `taskkill`만 썼다).
+
+### 10-6. 그다음
+
+- 워크플로 넣기·첫 배포 순서: `ci-cd/templates/blog-auto/README.md`(써봄 메인 세션, "첫 배포 순서").
+- 배포 기록: blog-auto → Actions → Deploy 실행 → "배포" 단계, 실행 요약(Summary)의 "sseobom 배포" 표.
+- 써봄 배포가 하는 일: 진행 중 Aside·워커 작업을 최대 70분 기다림 → DB 변경이 들어오면 `D:\prod\backups`에 덤프 → 받기 → 앱 코드가 바뀌었으면 빌드 → 응답 확인 → 연결기 코드가 바뀌었으면 작업 `blog-auto 체험단 연결기`를 끝내고 켬(루다 연결기는 안 건드림).
+- 두 앱 배포가 같은 때 겹치면 `deploy.sh`가 노트북 잠금(`/tmp/oldcozy-laptop-deploy.lock`)으로 하나씩 돌린다.
+- 멈추기·지우기는 8번과 같다(폴더만 `sseobom`).

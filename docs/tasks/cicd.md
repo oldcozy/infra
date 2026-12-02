@@ -27,9 +27,12 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [x] 2 `ci-cd/templates/import-auto/deploy.yml`: `workflow_run`(CI, main push 성공만) + `workflow_dispatch`(force·no_wait·dry_run). 공통 스크립트는 `oldcozy/infra`를 checkout해서 받는다(infra 비공개 뒤엔 `INFRA_READ_TOKEN`).
 - [x] 3 `ci-cd/deploy.sh`: 환경 변수(또는 설정 파일) + `DRY_RUN`. 받을 커밋은 CI가 통과한 `head_sha`. 두 앱 배포는 노트북 잠금(flock)으로 하나씩. 연결기는 `schtasks /End` → 명령줄로 고른 python만 `taskkill` → `schtasks /Run` → 떴는지 확인.
 - [x] 4 `ci-cd/RUNNER.md`
-- [ ] 5 써봄 틀(루다가 실제로 잘 돈 뒤)
+- [x] 5 써봄 틀(2026-12-02 사용자 승인, **실제 노트북 확인은 아직**): `ci-cd/templates/blog-auto/`(`ci.yml`·`deploy.yml`·`README.md`), `RUNNER.md` 10번(써봄 러너 등록, cmd 한 줄씩).
+  - `deploy.sh`에 더한 설정(루다 틀은 그대로 돈다): `SETUP_PATHS_REGEX`(앱 코드가 바뀔 때만 빌드), `PRE_CMD`·`PRE_PATHS_REGEX`·`NO_PRE`(받기 전 DB 덤프), `BUSY_CMD`+`BUSY_APP` 같이 쓰기(앱 명령 먼저, 못 읽으면 busy-count.sh), `WIN_HEALTH_HOST_ENV`(`.env`의 연결기 주소 먼저), `WIN_HEALTH_RESTART` 여러 개, `AGENT_RESTART=task`(작업 끝내기 → 남은 PID 끄기 → 켜기 → 새 PID 확인).
+  - 루다에도 적용되는 작은 변화: `FORCE`면 문서만 바뀐 커밋이어도 빌드, WSL 안 확인이 실패했으면 Windows 쪽 재시작을 안 함, `git fetch`가 30초 멈추면 실패로 끝남.
+  - 남은 것: 써봄 쪽 PID 파일 수정(`scripts/trial_agent.py`, 써봄 메인), 사용자의 러너 등록·비밀값, 첫 배포(순서는 틀 README의 제안 중 사용자가 고름). 러너에서 `schtasks`가 되는지는 `RUNNER.md` 10-5로 먼저 본다.
 - [x] watchdog 약속(12-01, main b3fa9d0 합친 뒤): 받기 직전~끝까지 `/mnt/c/ProgramData/infra-deploy/deploying`(app·started·pid), trap으로 실패·취소에도 지움, 1분마다 시각 새로 고침(watchdog 30분 규칙). 진행 중 작업 수는 `BUSY_APP` → `laptop/watchdog/busy-count.sh` 하나로.
-- 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱 14경우). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
+- 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱·가짜 Windows 명령 32경우. 24~32가 써봄, 32는 써봄 틀의 env를 그대로 읽어 돌림). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
 - 노트북 러너 ruda-laptop 등록·서비스·Windows 명령 확인 끝(2026-12-01). import-auto에 워크플로 넣음(52a3d4e). 첫 실제 배포 결과는 HANDOFF에.
 - 실제 배포(12-02까지 Deploy #1~#7): #2~#4는 연결기 재시작 실패(서버 배포는 됨) → PID 파일 방식으로 고침 → #7에서 연결기 재시작까지 성공(경고 0개).
 
