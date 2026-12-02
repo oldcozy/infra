@@ -49,8 +49,13 @@ base_env() {
   export DEPLOY_FLAG="$T/flagdir/deploying" DEPLOY_FLAG_TOUCH_SEC=1
   unset DEPLOY_REF BUSY_CMD BUSY_APP BUSY_COUNT_SH FORCE NO_WAIT DRY_RUN WIN_HEALTH_URLS WIN_HEALTH_RESTART WAIT_MAX_MIN WAIT_INTERVAL_SEC GITHUB_STEP_SUMMARY
   unset SETUP_PATHS_REGEX PRE_CMD PRE_PATHS_REGEX NO_PRE WIN_HEALTH_HOST_ENV AGENT_PIDFILE AGENT_RESTART AGENT_RESPAWN_WAIT_SEC AGENT_START_WAIT_SEC AGENT_POLL_SEC
+  # 디스크 여유는 시험 폴더만(이 PC의 C·D 여유에 따라 결과가 달라지지 않게). 33·34에서 따로 본다
+  export DISK_MIN_FREE_GB="$T:0"
+  unset FIRST_FULL
 }
 head_prod() { git -C "$T/prod" rev-parse HEAD; }
+# 마지막으로 성공한 배포 기록(없으면 빈 값)
+ok_ref() { git -C "$T/prod" rev-parse --verify -q 'refs/infra-deploy/last-ok^{commit}' 2>/dev/null || true; }
 runs() { [ -f "$T/setup.log" ] && grep -c . "$T/setup.log" || echo 0; }
 
 echo "1. dry-run: 새 커밋이 있어도 아무것도 안 바꿈"
@@ -66,6 +71,7 @@ base_env; GITHUB_STEP_SUMMARY="$T/summary.md" DEPLOY_REF=$c1 sh "$DEPLOY" > "$T/
 [ $rc -eq 0 ] && ok "exit 0" || { bad "exit $rc"; cat "$T/out2"; }
 [ "$(head_prod)" = "$c1" ] && ok "HEAD = CI 통과 커밋" || bad "HEAD가 다름"
 [ "$(runs)" = 1 ] && ok "setup 1번" || bad "setup 횟수 $(runs)"
+[ "$(ok_ref)" = "$c1" ] && ok "성공 기록(refs/infra-deploy/last-ok) = 받은 커밋" || bad "성공 기록이 다름: $(ok_ref)"
 grep -q '연결기: 안 함' "$T/out2" && ok "연결기 안 건드림" || bad "연결기 표시 이상"
 grep -q 'health: OK' "$T/summary.md" && ok "GITHUB_STEP_SUMMARY 씀" || bad "요약 없음"
 
@@ -384,7 +390,7 @@ PATH="$FB2:$PATH" DEPLOY_REF=$c31b sh "$DEPLOY" > "$T/out31b" 2>&1; rc=$?
 task_env; unset AGENT_PIDFILE; sh "$DEPLOY" > "$T/out31c" 2>&1; rc=$?
 [ $rc -eq 2 ] && grep -q 'AGENT_PIDFILE' "$T/out31c" && ok "task 방식인데 AGENT_PIDFILE 없음 → exit 2" || { bad "rc=$rc"; cat "$T/out31c"; }
 
-echo "32. 써봄 틀(templates/blog-auto/deploy.yml)의 설정 그대로: DB 덤프 → 받기 → 빌드 → 확인 → 연결기"
+echo "32. 써봄 틀(templates/blog-auto/deploy.yml)의 설정 그대로: DB 덤프 → 받기 → 한 서비스씩 빌드 → 켜기 → 확인 → 연결기"
 if python3 -c 'import yaml' 2>/dev/null; then
   task_env; unset SETUP_SKIP_REGEX
   # 틀의 env를 그대로 읽는다(${{ }}가 든 값은 GitHub이 채우는 것이라 뺀다)
@@ -400,6 +406,11 @@ PY
   # 노트북 경로·주소만 시험용으로 바꾼다(명령·정규식·방식은 틀 그대로)
   export APP_DIR="$T/prod" HEALTH_URLS="http://127.0.0.1:$PORT/api/health http://127.0.0.1:$PORT/login" HEALTH_TIMEOUT_SEC=3
   export WIN_HEALTH_URLS="$HEALTH_URLS" AGENT_PIDFILE="$T/win/agent.pid" AGENT_START_WAIT_SEC=4 BUSY_COUNT_SH="$T/fake-busy.sh"
+  [ "$DISK_MIN_FREE_GB" = "/:10 /var/lib/docker:10 /mnt/c:10 /mnt/d:20" ] && [ "$FIRST_FULL" = 1 ] && ok "틀: 디스크 기준 /·Docker·C·D, FIRST_FULL=1" || bad "틀의 DISK_MIN_FREE_GB/FIRST_FULL이 다름"
+  export DISK_MIN_FREE_GB="$T:0"
+  # 빌드·켜기 명령만 순서대로(restart·ps·exec는 뺌)
+  build_order() { grep -E '^docker compose (build|up) ' "$T/docker.log" | sed 's/^docker compose //' | tr '\n' '|'; }
+  want_order='build backend|build worker|build frontend|up -d --no-build|'
   FT="$T/faketpl"; mkdir -p "$FT"; cp "$FB2"/* "$FW/curl.exe" "$FT/"
   cat > "$FT/docker" <<EOS
 #!/bin/sh
@@ -407,7 +418,9 @@ echo "docker \$*" >> "$T/docker.log"
 case "\$*" in
   *"app.ops busy"*) echo 0 ;;
   *pg_dump*) head -c 4096 /dev/zero ;;
-  *"up -d --build"*) echo "빌드 출력"; echo setup-ran >> "$T/setup.log" ;;
+  "compose build "*) if [ -f "$T/build_fail_\$3" ]; then echo "빌드 오류 \$3"; exit 17; fi; echo "빌드 출력 \$3" ;;
+  "compose up -d --no-build") echo "켜기 출력"; echo setup-ran >> "$T/setup.log" ;;
+  *"up -d"*|*" build"*) echo "한꺼번에 빌드하면 안 됨: \$*"; exit 99 ;;
 esac
 EOS
   chmod +x "$FT"/*
@@ -418,18 +431,115 @@ EOS
   PATH="$FT:$PATH" DEPLOY_REF=$c32 sh "$DEPLOY" > "$T/out32" 2>&1; rc=$?
   dump=$(ls "$T/backups"/before-"$(printf %.7s "$c32")"-*.dump 2>/dev/null | head -n 1)
   if [ $rc -eq 0 ] && [ -n "$dump" ] && [ "$(stat -c %s "$dump")" = 4096 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(head_prod)" = "$c32" ] \
-     && grep -q '== sseobom 배포 시작' "$T/out32" && grep -q '진행 중 작업 없음' "$T/out32" && grep -q '빌드 출력' "$T/out32" \
+     && grep -q '== sseobom 배포 시작' "$T/out32" && grep -q '진행 중 작업 없음' "$T/out32" && grep -q '빌드 출력 frontend' "$T/out32" \
+     && [ "$(build_order)" = "$want_order" ] && grep -q '== 빌드: backend (지금 / 여유 [0-9.]*GB)' "$T/out32" \
      && grep -q 'schtasks /End /TN blog-auto 체험단 연결기' "$T/win.log" && grep -q '새 연결기 PID 602' "$T/out32" && grep -q '경고 0개' "$T/out32"; then
-    ok "틀 설정으로 덤프(4096바이트)·빌드·확인·연결기 재시작"
+    ok "틀 설정으로 덤프(4096바이트)·빌드(backend → worker → frontend → 켜기)·확인·연결기 재시작"
   else bad "rc=$rc dump=$dump"; cat "$T/out32" "$T/docker.log" "$T/win.log"; fi
   # 덤프가 너무 작으면(실패) 받지 않는다
   sed -i 's/head -c 4096/head -c 10/' "$FT/docker"; before=$(head_prod)
   (cd "$T/dev" && echo m2 > backend/alembic/versions/0035_x.py && git add -A && git commit -qm tpl2 && git push -q origin main); c32b=$(git -C "$T/dev" rev-parse HEAD)
   PATH="$FT:$PATH" DEPLOY_REF=$c32b sh "$DEPLOY" > "$T/out32b" 2>&1; rc=$?
   [ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && grep -q '아무것도 받지 않았어요' "$T/out32b" && ok "덤프가 1KB 미만 → 받지 않고 실패" || { bad "rc=$rc"; cat "$T/out32b"; }
+  # 빌드가 중간에 실패(frontend) → 켜기(up)를 하지 않고 실패. 받기는 이미 됨
+  sed -i 's/head -c 10/head -c 4096/' "$FT/docker"; : > "$T/docker.log"; n0=$(runs); touch "$T/build_fail_frontend"
+  c32c=$(commit backend/app.py v32c)
+  PATH="$FT:$PATH" DEPLOY_REF=$c32c sh "$DEPLOY" > "$T/out32c" 2>&1; rc=$?
+  if [ $rc -ne 0 ] && [ "$(head_prod)" = "$c32c" ] && [ "$(runs)" = "$n0" ] && ! grep -q 'compose up' "$T/docker.log" \
+     && grep -q 'compose build frontend' "$T/docker.log" && grep -q '빌드 실패: frontend' "$T/out32c" && [ "$(ok_ref)" = "$c32" ]; then
+    ok "frontend 빌드 실패 → 켜기 안 함(컨테이너 그대로), 실패로 끝남, 성공 기록은 옛 커밋 그대로"
+  else bad "rc=$rc"; cat "$T/out32c" "$T/docker.log"; fi
+  # 같은 커밋으로 다시(새 커밋 없음) → 못 끝낸 빌드를 처음부터 다시
+  rm -f "$T/build_fail_frontend"; : > "$T/docker.log"
+  PATH="$FT:$PATH" DEPLOY_REF=$c32c sh "$DEPLOY" > "$T/out32d" 2>&1; rc=$?
+  if [ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(build_order)" = "$want_order" ] && grep -q '끝까지 성공하지 못한 배포' "$T/out32d" && [ "$(ok_ref)" = "$c32c" ]; then
+    ok "다음 실행: 새 커밋이 없어도 세 서비스 다시 빌드 → 켜기, 성공 기록 갱신"
+  else bad "rc=$rc order=$(build_order)"; cat "$T/out32d" "$T/docker.log"; fi
 else
   echo "  - python3 yaml이 없어 건너뜀"
 fi
+
+# ===================== 2026-12-02 장애 뒤 더한 것 =====================
+
+echo "33. 디스크 여유 모자람 → 받기·준비·빌드 전에 실패, 작업 트리·표시 파일 그대로 / dry-run도 확인하고 찍음"
+base_env; c33=$(commit backend/app.py v33); before=$(head_prod); n0=$(runs); rm -f "$T/pre.log"
+export PRE_CMD="echo pre >> $T/pre.log" DISK_MIN_FREE_GB="$T:0 $T:99999999"
+DEPLOY_REF=$c33 sh "$DEPLOY" > "$T/out33" 2>&1; rc=$?
+if [ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && [ "$(runs)" = "$n0" ] && [ ! -f "$T/pre.log" ] && [ ! -e "$DEPLOY_FLAG" ] \
+   && ! grep -q '배포 중 표시 만듦' "$T/out33" && grep -q '::error::디스크 여유가 모자라요' "$T/out33" && grep -q "디스크 여유: $T [0-9.]*GB (기준 99999999GB) ← 모자람" "$T/out33" \
+   && [ -z "$(git -C "$T/prod" status --porcelain)" ]; then
+  ok "exit $rc, 안 받음·준비 안 돎·빌드 안 함·표시 안 만듦, 지금 여유를 찍음"
+else bad "rc=$rc"; cat "$T/out33"; fi
+DRY_RUN=1 DEPLOY_REF=$c33 sh "$DEPLOY" > "$T/out33b" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q "디스크 여유: $T " "$T/out33b" && grep -q '::error::디스크 여유가 모자라요' "$T/out33b" && ok "dry-run에서도 여유를 찍고 모자라면 실패로 알림" || { bad "rc=$rc"; cat "$T/out33b"; }
+# 받을 것·빌드할 것이 없으면(이미 반영됨) 모자라도 경고만
+DEPLOY_REF=$before sh "$DEPLOY" > "$T/out33c" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '::warning::디스크 여유가 모자라요' "$T/out33c" && ok "할 일이 없을 때는 경고만(응답 확인은 함)" || { bad "rc=$rc"; cat "$T/out33c"; }
+
+echo "34. 디스크 여유 충분 → 지금과 같음(없는 경로는 건너뜀) / 기본값은 / · Docker · C · D / 잘못 쓴 설정 → exit 2"
+base_env; export DISK_MIN_FREE_GB="$T:0 /no/such/path:50"
+DEPLOY_REF=$c33 sh "$DEPLOY" > "$T/out34" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c33" ] && [ "$(runs)" = $((n0 + 1)) ] && grep -q '/no/such/path 없음(건너뜀)' "$T/out34" && grep -q "디스크 여유: $T [0-9.]*GB (기준 0GB)" "$T/out34" \
+  && ok "받고 빌드함, 여유를 찍음" || { bad "rc=$rc"; cat "$T/out34"; }
+base_env; unset DISK_MIN_FREE_GB; DRY_RUN=1 sh "$DEPLOY" > "$T/out34b" 2>&1
+grep -q '디스크 여유: / .*(기준 10GB)' "$T/out34b" && grep -q '디스크 여유: /mnt/c.*기준 10GB\|디스크 여유: /mnt/c 없음' "$T/out34b" && grep -q '디스크 여유: /mnt/d.*기준 20GB\|디스크 여유: /mnt/d 없음' "$T/out34b" \
+  && grep -q '디스크 여유: /var/lib/docker' "$T/out34b" && ok "기본값: / 10GB, /var/lib/docker, /mnt/c 10GB, /mnt/d 20GB" || { bad "기본값 출력 이상"; cat "$T/out34b"; }
+base_env; DISK_MIN_FREE_GB="/:abc" sh "$DEPLOY" > "$T/out34c" 2>&1; rc=$?
+[ $rc -eq 2 ] && ok "숫자가 아닌 기준 → exit 2" || { bad "rc=$rc"; cat "$T/out34c"; }
+base_env; DISK_MIN_FREE_GB="" DEPLOY_REF=$c33 sh "$DEPLOY" > "$T/out34d" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -q '디스크 여유' "$T/out34d" && ok "빈 값이면 확인 안 함" || { bad "rc=$rc"; cat "$T/out34d"; }
+
+echo "35. 받기 뒤 빌드 실패 → 다음 실행(새 커밋 없음)에서 다시 빌드·연결기 재시작 계획, 성공하면 기록"
+base_env; before_ok=$(ok_ref)
+(cd "$T/dev" && echo v35 > backend/app.py && echo 'agent v35' > scripts/agent.py && git add -A && git commit -qm c35 && git push -q origin main); c35=$(git -C "$T/dev" rev-parse HEAD)
+n0=$(runs)
+AGENT_PATHS_REGEX='' SETUP_CMD='echo 빌드가 죽음; exit 1' DEPLOY_REF=$c35 sh "$DEPLOY" > "$T/out35" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(head_prod)" = "$c35" ] && [ "$(ok_ref)" = "$before_ok" ] && [ ! -e "$DEPLOY_FLAG" ] && [ -z "$(git -C "$T/prod" status --porcelain)" ] \
+  && ok "빌드 실패: 받기는 됨(HEAD 새 커밋), 성공 기록은 그대로, 작업 트리 깨끗" || { bad "rc=$rc"; cat "$T/out35"; }
+DRY_RUN=1 DEPLOY_REF=$c35 sh "$DEPLOY" > "$T/out35b" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '끝까지 성공하지 못한 배포' "$T/out35b" && grep -q '(dry-run) sh -c' "$T/out35b" && grep -q 'schtasks.exe /End /TN "fake 연결기"' "$T/out35b" && [ "$(ok_ref)" = "$before_ok" ] \
+  && ok "dry-run: 새 커밋이 없어도 빌드·연결기 재시작 계획이 나옴(기록은 안 바꿈)" || { bad "rc=$rc"; cat "$T/out35b"; }
+AGENT_PATHS_REGEX='' DEPLOY_REF=$c35 sh "$DEPLOY" > "$T/out35c" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(ok_ref)" = "$c35" ] && grep -q '새 커밋 없음' "$T/out35c" && grep -q "성공 기록: $(printf %.7s "$c35")" "$T/out35c" \
+  && ok "다시 실행: 새 커밋 없음인데도 빌드함 → 성공 기록 = 새 커밋" || { bad "rc=$rc runs=$(runs)"; cat "$T/out35c"; }
+DEPLOY_REF=$c35 sh "$DEPLOY" > "$T/out35d" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && grep -q '빌드·실행 건너뜀' "$T/out35d" && ok "한 번 더: 이제 할 일 없음" || { bad "rc=$rc"; cat "$T/out35d"; }
+# health 실패도 성공이 아니다 → 문서만 바뀐 다음 배포에서도 다시 빌드
+c35e=$(commit backend/app.py v35e)
+HEALTH_URLS="http://127.0.0.1:$PORT/api/health|nope" DEPLOY_REF=$c35e sh "$DEPLOY" > "$T/out35e" 2>&1; rc=$?
+c35f=$(commit docs/z.md z); n0=$(runs)
+DEPLOY_REF=$c35f sh "$DEPLOY" > "$T/out35f" 2>&1; rc2=$?
+[ $rc -ne 0 ] && [ $rc2 -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(ok_ref)" = "$c35f" ] && ok "health 실패 뒤 문서만 바뀐 배포 → 못 끝낸 백엔드 변경 때문에 다시 빌드" || { bad "rc=$rc rc2=$rc2"; cat "$T/out35f"; }
+
+echo "36. 성공 기록이 없을 때: 기본은 예전처럼(HEAD부터), 빌드 없이 지나가면 기록을 만들지 않음 / FIRST_FULL이면 한 번 전부"
+# 지금 노트북의 써봄과 같은 상태를 만든다: 기록 없음 + HEAD는 이미 새 커밋(이미지는 옛 것)
+base_env; git -C "$T/prod" update-ref -d refs/infra-deploy/last-ok; n0=$(runs)
+sh "$DEPLOY" > "$T/out36" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = "$n0" ] && [ -z "$(ok_ref)" ] && grep -q '마지막 성공 배포 기록 없음' "$T/out36" && grep -q '성공 기록은 아직 만들지 않아요' "$T/out36" \
+  && ok "기본: 새 커밋 없음 → 아무것도 안 함(예전과 같음), 기록도 안 만듦" || { bad "rc=$rc"; cat "$T/out36"; }
+c36=$(commit docs/w.md w)
+DEPLOY_REF=$c36 sh "$DEPLOY" > "$T/out36b" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c36" ] && [ "$(runs)" = "$n0" ] && [ -z "$(ok_ref)" ] \
+  && ok "기본: 문서만 바뀐 커밋 → 받기만(예전과 같음), 빌드를 안 했으니 기록을 만들지 않음" || { bad "rc=$rc"; cat "$T/out36b"; }
+FIRST_FULL=1 DRY_RUN=1 sh "$DEPLOY" > "$T/out36c" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '성공 기록이 없는 첫 배포(FIRST_FULL)' "$T/out36c" && grep -q '(dry-run) sh -c' "$T/out36c" && grep -q 'schtasks.exe /End' "$T/out36c" && [ -z "$(ok_ref)" ] \
+  && ok "FIRST_FULL dry-run: 새 커밋이 없어도 빌드·연결기 재시작 계획" || { bad "rc=$rc"; cat "$T/out36c"; }
+AGENT_PATHS_REGEX='' FIRST_FULL=1 sh "$DEPLOY" > "$T/out36d" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(ok_ref)" = "$c36" ] && ok "FIRST_FULL 실제: 빌드함 → 성공 기록 생김" || { bad "rc=$rc"; cat "$T/out36d"; }
+FIRST_FULL=1 sh "$DEPLOY" > "$T/out36e" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && ! grep -q 'FIRST_FULL' "$T/out36e" && ok "기록이 생긴 뒤에는 FIRST_FULL이 있어도 보통 배포" || { bad "rc=$rc"; cat "$T/out36e"; }
+
+echo "37. 성공 기록이 없을 때 FORCE(수동) → 빌드하고 기록 / 기록이 조상이 아니면 경고하고 HEAD부터"
+base_env; git -C "$T/prod" update-ref -d refs/infra-deploy/last-ok; n0=$(runs)
+AGENT_PATHS_REGEX='' FORCE=1 sh "$DEPLOY" > "$T/out37" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(ok_ref)" = "$c36" ] && ok "FORCE: 새 커밋 없어도 빌드 → 성공 기록 생김" || { bad "rc=$rc"; cat "$T/out37"; }
+orphan=$(git -C "$T/prod" commit-tree -m orphan "$(git -C "$T/prod" rev-parse 'HEAD^{tree}')")
+git -C "$T/prod" update-ref refs/infra-deploy/last-ok "$orphan"
+c37=$(commit backend/app.py v37)
+DEPLOY_REF=$c37 sh "$DEPLOY" > "$T/out37b" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '::warning::마지막 성공 배포 기록.*조상이 아니에요' "$T/out37b" && [ "$(runs)" = $((n0 + 2)) ] && [ "$(ok_ref)" = "$c37" ] \
+  && ok "경고 후 HEAD부터 세어 배포, 기록을 바로잡음" || { bad "rc=$rc"; cat "$T/out37b"; }
+[ -z "$(git -C "$T/prod" status --porcelain)" ] && ok "모든 시험 뒤 운영 폴더 작업 트리 깨끗(기록은 .git 안)" || { bad "작업 트리가 더러움"; git -C "$T/prod" status --short; }
 
 echo
 echo "결과: 통과 $PASS, 실패 $FAILN"

@@ -6,8 +6,9 @@
 #   DRY_RUN=1 sh deploy.sh ...         작업 트리·docker·Windows는 바꾸지 않고 무엇을 할지만 찍는다(시험용).
 #                                      git fetch(원격 브랜치 정보만 갱신)와 진행 중 작업 세기(읽기)는 한다
 #
-# 순서: git fetch → 바뀐 파일 목록 → 진행 중 작업 대기 → (받기 전 준비 PRE_CMD) → merge --ff-only → 앱 setup/compose
-#       → health 확인(실패면 실패로 끝남) → 연결기 코드가 바뀌었으면 그 연결기만 다시 켜기 → 요약
+# 순서: git fetch → 바뀐 파일 목록(마지막으로 성공한 배포 커밋부터) → 디스크 여유 확인 → 진행 중 작업 대기
+#       → (받기 전 준비 PRE_CMD) → merge --ff-only → 앱 setup/compose → health 확인(실패면 실패로 끝남)
+#       → 연결기 코드가 바뀌었으면 그 연결기만 다시 켜기 → 요약 → 성공 기록
 #
 # 설정(필수 *)
 #   APP_NAME*            표시용 이름 (예: ruda)
@@ -23,6 +24,14 @@
 #   PRE_PATHS_REGEX      바뀐 파일 중 하나라도 이 정규식에 맞을 때만 PRE_CMD 실행. 비면 새 커밋이 있을 때마다
 #   NO_PRE               1이면 PRE_CMD를 건너뜀
 #   FORCE                1이면 새 커밋이 없어도(바뀐 파일이 빌드와 무관해도) SETUP_CMD와 연결기 재시작을 함(수동 재배포)
+#   FIRST_FULL           1이면 성공 기록(아래 "마지막으로 성공한 배포")이 아직 없을 때 FORCE처럼 한 번 전부 함(써봄).
+#                        기본 0: 기록이 없으면 서버 HEAD부터 센다(예전 동작)
+#   DISK_MIN_FREE_GB     "경로:GB" 목록(빈칸으로 나눔). 받기·준비·빌드 전에 각 경로의 남은 공간이 이보다 적으면
+#                        아무것도 바꾸지 않고 실패. 기본 "/:10 /var/lib/docker:10 /mnt/c:10 /mnt/d:20". 빈 값이면 확인 안 함.
+#                        없는 경로는 건너뛴다. 근거(2026-12-02 장애): 써봄 이미지(약 2.5GB)+빌드 캐시(약 4GB)를 새로
+#                        만들면 6~7GB가 든다 → Docker 데이터가 있는 곳(/)은 10GB. Windows 드라이브가 0이 되면 WSL이
+#                        죽고 다시 켜지지도 않는다 → C는 10GB(WSL 스왑·페이지 파일·임시 파일), WSL 디스크와 운영
+#                        폴더·DB 덤프가 있는 D는 20GB
 #   BUSY_APP             ruda 또는 sseobom: 진행 중 작업 수를 laptop/watchdog/busy-count.sh로 센다(watchdog과 같은 것)
 #   BUSY_COUNT_SH        busy-count.sh 경로. 기본: 이 파일 기준 ../laptop/watchdog/busy-count.sh
 #   BUSY_CMD             진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 둘 다 비면 기다리지 않음.
@@ -59,6 +68,16 @@
 #   있는 동안 watchdog은 컨테이너·WSL을 다시 띄우지 않고 연결기도 켜지 않는다. watchdog은 30분 넘은 표시를 무시하므로
 #   살아 있는 동안 DEPLOY_FLAG_TOUCH_SEC마다 파일 시각을 새로 고친다(배포가 죽으면 30분 뒤 자연히 무시됨).
 #   진행 중 작업·다른 앱 배포를 기다리는 동안은 아직 아무것도 안 바꿨으므로 표시하지 않는다.
+#
+# 마지막으로 성공한 배포(2026-12-02 장애 뒤):
+#   배포가 끝까지 성공하면(health OK, 연결기도 OK) 그 커밋을 운영 저장소의 git 참조 refs/infra-deploy/last-ok에 적는다
+#   (.git 안이라 작업 트리를 더럽히지 않고 D 드라이브에 남는다). 바뀐 파일은 "서버 HEAD → 새 커밋"이 아니라
+#   "그 기록 → 새 커밋"으로 센다. 그래서 받기(merge) 뒤 빌드가 죽었거나 health·연결기가 실패했으면, 다음 실행에서
+#   새 커밋이 없어도 그때 못 끝낸 빌드·연결기 재시작을 다시 한다.
+#   기록이 없으면 서버 HEAD부터 센다(예전 동작). 첫 기록은 빌드를 실제로 하고 성공한 배포에서만 만든다
+#   (빌드 없이 지나간 배포가 '옛 이미지 + 새 코드' 상태를 성공으로 적어 버리지 않게).
+#   손으로 보기: git -C <운영 폴더> rev-parse --short refs/infra-deploy/last-ok
+#   손으로 지우기(다음 배포를 FIRST_FULL/FORCE로 다시 하게): git -C <운영 폴더> update-ref -d refs/infra-deploy/last-ok
 #
 # 지킬 것: 비밀값을 찍지 않는다. 작업 트리가 더러우면(커밋 안 된 변경) 아무것도 하지 않고 실패한다.
 #          python을 통째로 죽이지 않는다(AGENT_CMDLINE이 들어간 프로세스만). wsl --shutdown은 하지 않는다.
@@ -97,6 +116,9 @@ PRE_CMD=${PRE_CMD:-}
 PRE_PATHS_REGEX=${PRE_PATHS_REGEX:-}
 NO_PRE=${NO_PRE:-0}
 FORCE=${FORCE:-0}
+FIRST_FULL=${FIRST_FULL:-0}
+DISK_MIN_FREE_GB=${DISK_MIN_FREE_GB-/:10 /var/lib/docker:10 /mnt/c:10 /mnt/d:20}
+OK_REF=refs/infra-deploy/last-ok
 BUSY_CMD=${BUSY_CMD:-}
 BUSY_APP=${BUSY_APP:-}
 BUSY_COUNT_SH=${BUSY_COUNT_SH:-$SCRIPT_DIR/../laptop/watchdog/busy-count.sh}
@@ -134,6 +156,12 @@ fi
 [ -z "$missing" ] || { echo "설정이 비었어요:$missing" >&2; exit 2; }
 case "$AGENT_RESTART" in pid|task) ;; *) echo "AGENT_RESTART는 pid 또는 task: $AGENT_RESTART" >&2; exit 2 ;; esac
 case "$WIN_HEALTH_HOST_ENV" in *[!A-Za-z0-9_]*) echo "WIN_HEALTH_HOST_ENV는 .env 키 이름만: $WIN_HEALTH_HOST_ENV" >&2; exit 2 ;; esac
+for spec in $DISK_MIN_FREE_GB; do
+  case "$spec" in
+    /*:*) case "${spec##*:}" in ''|*[!0-9]*) echo "DISK_MIN_FREE_GB는 '경로:GB(숫자)' 목록: $spec" >&2; exit 2 ;; esac ;;
+    *) echo "DISK_MIN_FREE_GB는 '경로:GB(숫자)' 목록: $spec" >&2; exit 2 ;;
+  esac
+done
 [ -d "$APP_DIR" ] || { echo "APP_DIR 폴더가 없어요: $APP_DIR" >&2; exit 2; }
 # 진행 중 작업 수: watchdog과 같은 busy-count.sh(출력 "루다 써봄")에서 이 앱 칸만 쓴다
 BUSY_FALLBACK=""
@@ -239,7 +267,30 @@ else
   say "받을 커밋:"
   g log --oneline "$old..$new" | sed 's/^/   /' | head -30
 fi
-if [ "$same" = 1 ] && [ "$FORCE" != 1 ]; then
+# 마지막으로 성공한 배포 커밋(base)부터 센다. target = 이 배포가 끝났을 때의 서버 HEAD
+target=$new; [ "$same" = 1 ] && target=$old
+have_record=1
+base=$(g rev-parse --verify -q "$OK_REF^{commit}" 2>/dev/null || true)
+if [ -z "$base" ]; then
+  have_record=0; base=$old
+  say "마지막 성공 배포 기록 없음 → 지금 서버 커밋부터 세요"
+elif [ "$base" = "$target" ] || g merge-base --is-ancestor "$base" "$target" 2>/dev/null; then
+  say "마지막 성공 배포: $(printf %.7s "$base")"
+else
+  warn "마지막 성공 배포 기록($(printf %.7s "$base"))이 받을 커밋의 조상이 아니에요 → 지금 서버 커밋부터 세요"
+  base=$old
+fi
+if [ "$base" = "$target" ]; then pending=0; else pending=1; fi
+if [ "$pending" = 1 ] && [ "$same" = 1 ]; then
+  say "받기는 됐지만 끝까지 성공하지 못한 배포가 있어요($(printf %.7s "$base") → $(printf %.7s "$target")) → 그때 못 한 것을 다시 해요"
+fi
+full=0
+[ "$FORCE" = 1 ] && full=1
+if [ "$FIRST_FULL" = 1 ] && [ "$have_record" = 0 ] && [ "$full" = 0 ]; then
+  full=1
+  say "성공 기록이 없는 첫 배포(FIRST_FULL) → 바뀐 파일과 상관없이 빌드·연결기 재시작을 해요"
+fi
+if [ "$pending" = 0 ] && [ "$full" != 1 ]; then
   do_setup=0; do_agent=0
 else
   do_setup=1; do_agent=0
@@ -248,12 +299,12 @@ fi
 # ---------- 2. 바뀐 파일 ----------
 changed=""
 do_pre=0
-if [ "$same" = 0 ]; then
-  changed=$(g diff --name-only "$old" "$new")
-  say "바뀐 파일 $(printf '%s\n' "$changed" | grep -c .)개"
+if [ "$pending" = 1 ]; then
+  changed=$(g diff --name-only "$base" "$target")
+  say "바뀐 파일 $(printf '%s\n' "$changed" | grep -c .)개 ($(printf %.7s "$base") → $(printf %.7s "$target"))"
   printf '%s\n' "$changed" | sed 's/^/   /' | head -40
-  if [ "$FORCE" = 1 ]; then
-    :  # 수동 재배포: 바뀐 파일과 상관없이 빌드
+  if [ "$full" = 1 ]; then
+    :  # 수동 재배포·첫 배포: 바뀐 파일과 상관없이 빌드
   elif [ -n "$SETUP_PATHS_REGEX" ]; then
     if ! printf '%s\n' "$changed" | grep -Eq -- "$SETUP_PATHS_REGEX"; then
       do_setup=0
@@ -270,13 +321,40 @@ if [ "$same" = 0 ]; then
     if [ -z "$PRE_PATHS_REGEX" ] || printf '%s\n' "$changed" | grep -Eq -- "$PRE_PATHS_REGEX"; then do_pre=1; fi
   fi
 fi
-[ "$FORCE" = 1 ] && [ -n "$AGENT_PATHS_REGEX" ] && do_agent=1
+[ "$full" = 1 ] && [ -n "$AGENT_PATHS_REGEX" ] && do_agent=1
+
+# ---------- 2-1. 디스크 여유 (받기·준비·빌드 전에. 모자라면 아무것도 바꾸지 않는다) ----------
+# 2026-12-02: 빌드 중 C 드라이브가 0바이트가 되어 WSL이 내려가고 다시 켜지지도 않았다(루다·써봄 35분 중단)
+check_disk() {
+  [ -n "$DISK_MIN_FREE_GB" ] || return 0
+  _low=""
+  for _spec in $DISK_MIN_FREE_GB; do
+    _path=${_spec%:*}; _need=${_spec##*:}
+    if [ ! -e "$_path" ]; then say "디스크 여유: $_path 없음(건너뜀)"; continue; fi
+    _kb=$(timeout 20 df -Pk "$_path" 2>/dev/null | awk 'NR==2 { print $4 }' || true)
+    case "$_kb" in ''|*[!0-9]*) warn "디스크 여유를 못 읽었어요: $_path → 이 경로는 확인 없이 진행"; continue ;; esac
+    _gb=$(awk -v k="$_kb" 'BEGIN { printf "%.1f", k / 1048576 }')
+    if [ "$_kb" -lt $((_need * 1048576)) ]; then
+      say "디스크 여유: $_path ${_gb}GB (기준 ${_need}GB) ← 모자람"
+      _low="$_low $_path(${_gb}GB<${_need}GB)"
+    else
+      say "디스크 여유: $_path ${_gb}GB (기준 ${_need}GB)"
+    fi
+  done
+  [ -z "$_low" ] && return 0
+  if [ "$same" = 0 ] || [ "$do_setup" = 1 ] || [ "$do_pre" = 1 ]; then
+    fail "디스크 여유가 모자라요:$_low. 아무것도 바꾸지 않았어요(받기·빌드 안 함). 노트북에서 공간을 비운 뒤 다시 돌려 주세요."
+  fi
+  warn "디스크 여유가 모자라요:$_low (이번에는 받을 것·빌드할 것이 없어 확인만 해요)"
+}
+check_disk
 
 # ---------- 3. 진행 중 작업 기다리기 (받기 전에: 돌고 있는 코드를 바꾸지 않게) ----------
 # count_busy <명령>: 숫자만 든 첫 줄을 찍는다(못 읽으면 빈 값)
 count_busy() {
   sh -c "$1" 2>/dev/null | tr -d '\r' | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -n 1 | tr -d '[:space:]' || true
 }
+waited_any=0
 if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ "$do_pre" = 1 ]; then
   if [ -n "$BUSY_CMD" ] && [ "$NO_WAIT" != 1 ]; then
     start=$(date +%s)
@@ -295,10 +373,13 @@ if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ "$do_pre" = 1 ]; then
       waited=$(( ($(date +%s) - start) / 60 ))
       [ "$waited" -ge "$WAIT_MAX_MIN" ] && fail "진행 중 작업 ${busy}개가 ${WAIT_MAX_MIN}분 안에 안 끝났어요. 배포하지 않았어요. 나중에 다시 돌리거나 NO_WAIT로."
       say "진행 중 작업 ${busy}개 → 기다려요(${waited}/${WAIT_MAX_MIN}분)"
+      waited_any=1
       sleep "$WAIT_INTERVAL_SEC"
     done
   fi
 fi
+# 기다리는 동안 디스크가 찼을 수 있다 → 바꾸기 직전에 한 번 더
+if [ "$waited_any" = 1 ]; then check_disk; fi
 
 # ---------- 4. 받기 (여기부터 실제로 바꾼다 → 배포 중 표시) ----------
 if [ "$same" = 0 ] || [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ -n "$WIN_HEALTH_RESTART" ]; then
@@ -314,7 +395,7 @@ if [ "$do_pre" = 1 ]; then
       || fail "받기 전 준비 명령이 실패했어요. 아무것도 받지 않았어요(위 출력 확인, 건너뛰려면 NO_PRE)."
     pre_result="함"
   fi
-elif [ -n "$PRE_CMD" ] && [ "$NO_PRE" = 1 ] && [ "$same" = 0 ]; then
+elif [ -n "$PRE_CMD" ] && [ "$NO_PRE" = 1 ] && [ "$pending" = 1 ]; then
   say "받기 전 준비 건너뜀(NO_PRE)"
 fi
 if [ "$same" = 0 ]; then
@@ -572,7 +653,19 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     is_dry && echo "- DRY_RUN"
   } >> "$GITHUB_STEP_SUMMARY"
 fi
-[ -z "$health_bad" ] || fail "health 확인 실패:$health_bad (docker compose logs 확인)"
-case "$agent_result" in 안\ 함|다시\ 켬|dry-run) ;; *) fail "배포는 됐지만 연결기 재시작 실패: $agent_result" ;; esac
+[ -z "$health_bad" ] || fail "health 확인 실패:$health_bad (docker compose logs 확인). 성공 기록은 그대로라 다음 배포가 빌드부터 다시 해요."
+case "$agent_result" in 안\ 함|다시\ 켬|dry-run) ;; *) fail "배포는 됐지만 연결기 재시작 실패: $agent_result (성공 기록은 그대로라 다음 배포가 연결기를 다시 켜요)" ;; esac
+# 끝까지 성공 → 이 커밋을 '마지막으로 성공한 배포'로 적는다. 첫 기록은 빌드를 실제로 한 배포에서만(머리말 참고)
+if is_dry; then
+  if [ "$pending" = 1 ] || [ "$have_record" = 0 ]; then say "(dry-run) 성공 기록은 바꾸지 않아요($OK_REF)"; fi
+elif [ "$have_record" = 0 ] && [ "$do_setup" != 1 ]; then
+  say "성공 기록은 아직 만들지 않아요(기록이 없고 이번에 빌드를 하지 않음. 빌드까지 성공한 배포에서 만들어요)"
+else
+  now_head=$(g rev-parse HEAD)
+  if [ "$(g rev-parse --verify -q "$OK_REF^{commit}" 2>/dev/null || true)" != "$now_head" ]; then
+    if g update-ref "$OK_REF" "$now_head" 2>/dev/null; then say "성공 기록: $(printf %.7s "$now_head") ($OK_REF)"
+    else warn "성공 기록을 못 적었어요($OK_REF). 다음 배포가 바뀐 파일을 더 넓게 볼 수 있어요."; fi
+  fi
+fi
 flag_off
 say "배포 끝 (경고 ${WARNINGS}개)"
