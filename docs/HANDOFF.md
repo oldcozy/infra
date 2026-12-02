@@ -29,7 +29,8 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 만들 때 설정: 이름 `infra-monitor`, Canonical Ubuntu 24.04, A1.Flex, 새 VCN, SSH 공개 키 붙여 넣기(개인 키는 회사 PC `C:\Users\jy.ahn\.ssh\oci-infra.key`, 공개 키는 `.pub`). 새 VCN이라 만들기 화면에서 Public IPv4를 못 켠다 → 만든 뒤 붙인다.
 - 사용자 결정: Always Free만. 유료 전환(Pay As You Go)은 되돌릴 수 없어 보류.
 - 사용자 결정(2026-12-02): **무료 한도 최대 스펙(4 OCPU/24GB)부터** 잡는다. 자리 확인은 infra 메인 세션이 수시로 한다.
-- 지금 방식(12-02): 회사 PC **크롬**(사용자가 OCI 콘솔 로그인해 둠)의 만들기 확인 화면에서 페이지 안 스크립트가 2분마다 Create를 누른다(`window.__oci`에 횟수·기록). 설정: `infra-monitor`, Canonical Ubuntu 24.04, A1.Flex 4 OCPU/24GB, 새 VCN·공용 서브넷(기본값), SSH 공개 키 붙여 넣음, 부트 볼륨 기본(46.6GB). 탭을 닫거나 로그인이 풀리면 멈춘다 → 다시 로그인 후 같은 설정으로 다시 건다.
+- 12-02 해 본 것: 회사 PC **크롬**(사용자가 OCI 콘솔 로그인)에서 만들기 확인 화면을 띄워 두고 infra 메인 세션이 5분마다 Create를 눌렀다. 설정: `infra-monitor`, Canonical Ubuntu 24.04, A1.Flex 4 OCPU/24GB, 새 VCN·공용 서브넷(기본값), SSH 공개 키 붙여 넣음, 부트 볼륨 기본(46.6GB). 약 1시간 동안 12번 모두 Out of capacity. **콘솔 로그인은 약 1시간 뒤 풀렸다**(로그인 화면으로 넘어가 멈춤). 아무것도 안 만들어짐(VCN이 생겼는지는 확인 못 함).
+- 알게 된 것: 페이지 안 스크립트로 자동으로 누르는 방식은 크롬 창이 화면에 안 보이면 요청이 안 나간다(쓰지 말 것). 브라우저 방식은 로그인이 1시간쯤이라 사람이 없을 때는 못 쓴다.
 - 로그인 없이 돌리려면 OCI API 키가 필요하다(사용자가 콘솔에서 만듦). 회사 PC `%LOCALAPPDATA%\infra-oci\venv`에 파이썬 `oci` 도구만 깔아 둠(스크립트는 아직 없음).
 - 잡히면: 공인 IP 붙이기 → `monitor/SETUP.md` 순서로 monitor 담당이 Grafana·Prometheus·Blackbox를 올린다.
 
@@ -38,7 +39,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
 ## 다음 할 일
-1. OCI 자리 잡힐 때까지 재시도 지켜보기(위). 잡히면 `monitor/SETUP.md` 순서로(monitor 담당).
+1. OCI: 사용자가 API 키를 만들면 자동 재시도 스크립트로(로그인 없이 계속), 아니면 다시 로그인해 줄 때마다 브라우저로 재시도. 잡히면 `monitor/SETUP.md` 순서로(monitor 담당).
 2. watchdog 합치기를 사용자와 진행(명령을 한 줄씩, 노트북은 cmd·WSL sh만, 여러 줄 붙여 넣기는 깨진다).
 3. 새 연결기 재시작 방식 실제 확인(위).
 4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.
