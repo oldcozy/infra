@@ -19,6 +19,7 @@
 - `wsl --shutdown`은 써봄·루다를 함께 끊는다. 이 판단은 watchdog 한 곳에서만 하고, 진행 중 Aside 작업이 있으면 기다리는 규칙을 둔다.
 - 앱 저장소(`D:\dev\import-auto`, `D:\dev\blog-auto`)는 여기서 고치지 않는다. 넣을 파일은 `templates/`에 만들고 각 앱 메인에 전달한다.
 - push는 사용자에게 묻는다.
+- 커밋 제목은 `종류(영역): 한 일`(예: `fix(cicd): ...`). 자세한 규칙은 `.claude/agent-rules.md`의 "커밋·브랜치 규칙".
 
 ## 구조
 - `ci-cd/`: 러너 설치 안내, 공통 배포 스크립트(`deploy.sh`), 앱 저장소용 워크플로 틀(`templates/`)
