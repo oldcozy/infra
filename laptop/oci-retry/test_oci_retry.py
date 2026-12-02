@@ -88,8 +88,9 @@ class RetryTest(unittest.TestCase):
                 mock.patch.object(oci.core, "ComputeClient", return_value=fake), \
                 mock.patch.object(oci.core, "VirtualNetworkClient", return_value=fake), \
                 mock.patch.object(oci.identity, "IdentityClient", return_value=fake), \
-                mock.patch.object(mod.time, "sleep"):
+                mock.patch.object(mod.time, "sleep") as slept:
             code = mod.main()
+        self.sleeps = [c.args[0] for c in slept.call_args_list]
         log = ""
         if os.path.exists(mod.LOG_FILE):
             with open(mod.LOG_FILE, encoding="utf-8") as f:
@@ -134,6 +135,13 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(done)
         self.assertEqual(fake.launched[1].shape_config.ocpus, 1.0)
+        # 두 번째 만들기 요청 전에 쉰다(연달아 보내면 429)
+        self.assertIn(70, self.sleeps)
+
+    def test_single_size_does_not_wait(self):
+        fake = Fake(launch=[CAPACITY])
+        self.run_main(fake)
+        self.assertNotIn(70, self.sleeps)
 
     def test_size_over_free_limit_is_refused(self):
         fake = Fake(launch=[obj(id="x")])

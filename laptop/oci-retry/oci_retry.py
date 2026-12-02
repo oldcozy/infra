@@ -30,6 +30,8 @@ SIZES = os.environ.get("OCI_SIZES", "2:12")
 OS_NAME = os.environ.get("OCI_OS", "Canonical Ubuntu")
 OS_VERSION = os.environ.get("OCI_OS_VERSION", "24.04")
 SUBNET_OCID = os.environ.get("OCI_SUBNET_OCID", "")
+# 만들기 요청 사이에 쉬는 초. 연달아 보내면 OCI가 429(요청이 너무 잦다)로 거절한다(2026-12-03 노트북에서 봄)
+GAP_SEC = int(os.environ.get("OCI_GAP_SEC", "70"))
 
 LOG_FILE = os.path.join(STATE_DIR, "retry.log")
 DONE_FILE = os.path.join(STATE_DIR, "created")
@@ -182,8 +184,12 @@ def main():
         log("문제: %s" % err)
         return 2
 
+    attempts = 0
     for ocpus, memory in sizes:
         for domain in domains:
+            if attempts and GAP_SEC > 0:
+                time.sleep(GAP_SEC)
+            attempts += 1
             details = oci.core.models.LaunchInstanceDetails(
                 availability_domain=domain,
                 compartment_id=compartment,

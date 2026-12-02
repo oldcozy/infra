@@ -60,7 +60,7 @@ wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
 ## 바꾸기·멈추기
 - 멈추고 지우기: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/install.sh remove`
 - 서버가 만들어진 뒤에는 타이머가 아무것도 안 한다. 지워도 되고 둬도 된다. 서버를 지우고 다시 잡으려면 `~/.local/state/infra-oci/created`를 지운다.
-- 작은 크기도 받기(2/12가 안 되면 1 OCPU/6GB): 서비스 파일에 `Environment=OCI_SIZES=2:12,1:6`을 넣는다. 기본은 2/12만.
+- 작은 크기도 받기(2/12가 안 되면 1 OCPU/6GB): `/etc/systemd/system/infra-oci-retry.service.d/sizes.conf`에 `[Service]`와 `Environment=OCI_SIZES=2:12,1:6` 두 줄을 넣고 `systemctl daemon-reload`. 기본은 2/12만. **2026-12-03 노트북에 이렇게 켜 둠.** 만들기 요청을 연달아 보내면 OCI가 429로 거절해서(12-03에 봄) 크기 사이에 70초 쉰다(`OCI_GAP_SEC`).
 - 간격: `OCI_RETRY_INTERVAL=10min`을 앞에 주고 `install.sh`를 다시 돌린다. 5분보다 짧게 하지 않는다(429).
 - 만든 API 키를 없애려면 콘솔 같은 화면에서 지우고, WSL에서 `rm -r ~/.oci`.
 
