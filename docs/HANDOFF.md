@@ -36,13 +36,15 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 로그인 없이 계속 돌리는 길(12-02 만듦): `laptop/oci-retry/`. 서버 노트북 WSL에서 API 키로 5분마다 시도(systemd 타이머), 잡히면 멈춤. **12-02 14:22 사용자가 노트북에 걸었다**(API 키는 노트북 WSL `~/.oci`, 첫 시도 "자리 없음" 정상). 회사 PC 크롬 재시도는 그만둠(겹치면 "Too many requests" 429). 결과 보기: 노트북 cmd `wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"`. 회사 PC `%LOCALAPPDATA%\infra-oci\venv`는 시험용.
 - 잡히면: 공인 IP 붙이기 → `monitor/SETUP.md` 순서로 monitor 담당이 Grafana·Prometheus·Blackbox를 올린다.
 
-### 노트북(laptop) — 아직 설치 안 함
-- watchdog 하나로 합치기는 OCI 없이도 할 수 있고 쓸모가 있다(Windows에서 8100만 응답 없는 증상을 자동으로 고침). 순서는 `laptop/watchdog/README.md`. 사용자가 관리자 cmd에서 실행, 써봄 "WSL 시작" 작업을 끄는 순서 포함.
+### 노트북(laptop) — watchdog 설치함(12-02), 수집기는 아직
+- **watchdog 하나로 합침(2026-12-02 오후 3시쯤, 사용자가 노트북에서)**: 옛 "WSL 시작"(써봄 `watchdog.ps1`, 로그인 때+5분마다)은 꺼 둠(지우지 않음). 새 작업 "infra 안쪽 확인"·"infra watchdog"·"infra 메모리·연결기" 등록, 첫 결과 정상(8100·8000 200, `laptop_watchdog_wsl_ok 1`, 연결기 둘 다 1, 다시 켠 횟수 0). 하루쯤 지켜보기: `type "%LOCALAPPDATA%\infra-watchdog\watchdog.log"`(일이 있을 때만 생김), `type C:\ProgramData\infra-metrics\watchdog.prom`. 되돌리기는 `laptop/watchdog/README.md`.
+- 써봄 메인 세션에 알릴 것(아직 안 알림): watchdog은 infra로 옮겼고 "WSL 시작" 작업은 꺼 둠 → 써봄 문서(SERVER_SETUP)의 watchdog 설명을 infra `laptop/watchdog`로 바꿔 달라.
+- 사용자가 바라는 것(12-02): Aside 프로그램이 꺼졌을 때 다시 켜기, 연결기(에이전트)가 불필요하게 여러 개 떴을 때 정리. 지금 watchdog에는 없다(연결기는 "하나도 없으면 켠다"만). 모델이 아니라 watchdog 규칙으로 넣기로 얘기함. 겹침은 먼저 숫자만 내고 알림 → 믿을 만하면 자동 정리. 노트북에서 Aside 실행 파일 이름·켜는 방법 확인이 먼저. monitor 담당 몫, 사용자 진행 승인은 아직.
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
 ## 다음 할 일
 1. OCI: 노트북 타이머가 5분마다 시도 중. 가끔 기록을 물어보고(위 명령), "만들어짐"이 나오면 `monitor/SETUP.md` 순서로(monitor 담당). E2.1.Micro로 먼저 시작하는 안은 사용자가 대기로 둠.
-2. watchdog 합치기를 사용자와 진행(명령을 한 줄씩, 노트북은 cmd·WSL sh만, 여러 줄 붙여 넣기는 깨진다).
+2. watchdog: 설치 끝. 내일 기록 확인, 써봄 메인에 알리기, Aside 꺼짐·연결기 겹침 규칙(사용자와 정한 뒤 monitor 담당).
 3. 새 연결기 재시작 방식 실제 확인(위).
 4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.
 5. 알림 채널(나중).

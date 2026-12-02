@@ -28,7 +28,10 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 5 `monitor/grafana/` 데이터소스·대시보드 "서버 노트북"
 - [x] 6 `monitor/SETUP.md`
 - [x] 7 `laptop/oci-retry/`(12-02 메인이 만듦): OCI A1 2 OCPU/12GB 자리 잡기 재시도(API 키, WSL systemd 타이머 5분). 가짜 OCI 시험 9개 통과. 12-02 14:22 실제 노트북에 걸림(첫 시도 "자리 없음").
-- [ ] 실제 OCI·노트북에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
+- [x] 노트북 watchdog 실제 설치(2026-12-02, 사용자): 옛 "WSL 시작" 끔, 새 작업 셋 등록, 첫 결과 정상. 수집기(windows_exporter)는 OCI 뒤에.
+- [ ] 고칠 것: `install-tasks.cmd`가 `chcp 65001`을 하고 되돌리지 않아, 돌린 cmd 창의 Windows 메시지가 영어로 바뀐다(12-02 노트북에서 봄. 한글 `findstr`이 안 걸림).
+- [ ] 넣을 것(사용자 바람, 승인 전): Aside 꺼짐 → 다시 켜기, 연결기 겹침 → 숫자 내기·정리. `docs/HANDOFF.md` 참고.
+- [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
