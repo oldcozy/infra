@@ -18,5 +18,9 @@
 - 연결기: 작업 스케줄러 `import-auto 연결기`, python 명령줄에 `scripts\agent.py serve`
 - 연결기 코드로 보는 파일: `scripts/*.py`, `scripts/server/run_agent.cmd`
 
+## 2026-12-02 장애 뒤 공통 스크립트에 더해진 것 (이 틀 파일은 그대로, 다시 넣을 필요 없음)
+- 받기·빌드 전에 디스크 여유를 본다. 기본 기준: `/` 10GB, `/var/lib/docker` 10GB, `/mnt/c` 10GB, `/mnt/d` 20GB. 모자라면 아무것도 바꾸지 않고 실패한다. 바꾸려면 `deploy.yml` env에 `DISK_MIN_FREE_GB: "/:10 /mnt/c:10 /mnt/d:20"`처럼 적는다.
+- 끝까지 성공한 배포의 커밋을 운영 저장소 `refs/infra-deploy/last-ok`에 적고, 바뀐 파일을 그 커밋부터 센다. 빌드·health·연결기 재시작이 실패한 배포는 다음 실행에서(새 커밋이 없어도) 못 끝낸 것을 다시 한다. 기록이 아직 없으면 예전처럼 서버 HEAD부터 센다(첫 기록은 빌드까지 성공한 배포에서 생긴다).
+
 ## 수동 실행
 Actions → Deploy → Run workflow: `force`(새 커밋 없어도 다시 빌드·연결기 재시작), `no_wait`(진행 중 작업 안 기다림), `dry_run`(시험).

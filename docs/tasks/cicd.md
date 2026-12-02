@@ -32,7 +32,17 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
   - 루다에도 적용되는 작은 변화: `FORCE`면 문서만 바뀐 커밋이어도 빌드, WSL 안 확인이 실패했으면 Windows 쪽 재시작을 안 함, `git fetch`가 30초 멈추면 실패로 끝남.
   - 남은 것: 써봄 쪽 PID 파일 수정(`scripts/trial_agent.py`, 써봄 메인), 사용자의 러너 등록·비밀값, 첫 배포(순서는 틀 README의 제안 중 사용자가 고름). 러너에서 `schtasks`가 되는지는 `RUNNER.md` 10-5로 먼저 본다.
 - [x] watchdog 약속(12-01, main b3fa9d0 합친 뒤): 받기 직전~끝까지 `/mnt/c/ProgramData/infra-deploy/deploying`(app·started·pid), trap으로 실패·취소에도 지움, 1분마다 시각 새로 고침(watchdog 30분 규칙). 진행 중 작업 수는 `BUSY_APP` → `laptop/watchdog/busy-count.sh` 하나로.
-- 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱·가짜 Windows 명령 32경우. 24~32가 써봄, 32는 써봄 틀의 env를 그대로 읽어 돌림). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
+- [x] 12-02 장애(써봄 Deploy #1, C 드라이브 가득 → WSL 내려감) 뒤 고친 것(**실제 노트북 확인은 아직**):
+  - `DISK_MIN_FREE_GB`(기본 `/:10 /var/lib/docker:10 /mnt/c:10 /mnt/d:20`): 받기·PRE_CMD·빌드 전에 확인, 모자라면 아무것도 안 바꾸고 실패. 진행 중 작업을 기다렸으면 바꾸기 직전에 한 번 더. dry-run에서도 재서 찍고 모자라면 실패. 받을 것·빌드할 것이 없으면 경고만. 여유를 못 읽으면(df 실패) 경고하고 진행.
+    - 근거: 회사 PC에서 잰 써봄 이미지 backend 1.54GB(worker는 같은 층)·frontend 0.92GB + 빌드 캐시 3.99GB ≈ 6.5GB. 새로 다 만들어도 넘치지 않게 Docker 데이터가 있는 `/`는 10GB. C는 0이 되면 WSL이 못 켜지므로 10GB(WSL 스왑·페이지 파일·임시 파일), WSL 디스크·운영 폴더·DB 덤프가 있는 D는 20GB. 노트북에서 잰 값이 아니므로 첫 배포 기록의 "빌드: … 여유"를 보고 다시 맞춘다.
+  - 성공 기록 `refs/infra-deploy/last-ok`(운영 저장소 `.git` 안): 끝까지 성공(health·연결기 포함)한 커밋. 바뀐 파일을 "기록 → 새 커밋"으로 센다. 기록이 없으면 서버 HEAD부터(예전 동작), 첫 기록은 빌드를 실제로 한 성공 배포에서만 만든다. `FIRST_FULL=1`(써봄 틀)이면 기록이 없을 때 한 번 전부 한다.
+  - 써봄 틀: `build backend` → `worker` → `frontend` → `up -d --no-build`. 워크플로 시간 제한 240 → 270분.
+  - 루다에 적용되는 변화: 디스크 확인(기본값), 성공 기록(실패한 배포를 다음 실행에서 다시 함). 루다 틀 파일은 그대로.
+- 의견(정해지면 할 일로 옮김, 2026-12-02 cicd):
+  - 빌드 캐시·옛 이미지 정리: 배포 안에서 자동으로 지우지 않는 쪽을 권한다(배포 중 지우기는 실패하면 되돌릴 이미지가 없어지고 빌드가 느려진다). 대신 (1) 성공한 배포 끝에 `docker image prune -f`(이름 없는 옛 이미지만. 떠 있는 컨테이너·이름 있는 이미지는 안 지움)를 설정으로 켤 수 있게 하고, (2) 빌드 캐시는 `docker builder prune -f --filter until=168h`(일주일 넘은 것)를 주 1회 또는 디스크 기준의 2배 아래로 내려갈 때만. 두 앱이 같은 Docker를 쓰므로 정리는 노트북 잠금(flock) 안에서 해야 한다. 먼저 노트북에서 `docker system df`로 실제 크기를 본 뒤 정한다.
+  - `deploying` 표시가 남는 문제: cicd에서 줄일 수 있는 것은 (1) 표시 파일에 이미 적는 `pid`·`started` 말고 러너가 살아 있는지 알 수 있는 값이 없으므로, watchdog이 "WSL이 꺼져 있으면 표시가 있어도 살린다"로 바꾸는 것이 가장 효과가 크다(monitor 담당. WSL이 꺼졌으면 배포도 죽은 것이라 겹칠 일이 없다). (2) cicd 쪽: 다음 배포가 시작할 때 남은 표시를 덮어쓰고 끝에 지우므로 표시는 저절로 사라진다. 시각 새로 고침 간격(1분)을 그대로 두고 watchdog의 30분을 5~10분으로 줄여도 안전하다(살아 있는 배포는 1분마다 새로 고친다). (3) 이번 수정으로 디스크 때문에 WSL이 죽을 가능성 자체를 줄였다.
+  - 메모리 여유: 지금은 넣지 않았다. 노트북 WSL은 메모리 4GB·스왑 2GB(써봄 인계 기록)이고 컨테이너 제한 합이 약 3GB라 `next build`(1~2GB)가 빠듯하다. 다만 리눅스의 "남은 메모리"는 캐시 때문에 기준을 잡기 어렵고, 모자라면 디스크와 달리 그 빌드만 죽는다(컨테이너는 그대로, 다음 실행에서 다시 빌드). 한 서비스씩 빌드로 한 번에 몰리는 양을 줄였으니, 첫 배포 뒤 빌드가 메모리로 죽는 일이 실제로 생기면 `MemAvailable`+스왑 기준을 더하는 것을 권한다.
+- 시험: `sh ci-cd/tests/deploy_test.sh`(WSL, 가짜 앱·가짜 Windows 명령 37경우. 24~32가 써봄, 32는 써봄 틀의 env를 그대로 읽어 돌림, 33~37이 디스크 확인·성공 기록). 템플릿 검사: `actionlint -config-file ci-cd/actionlint.yaml ci-cd/templates/*/*.yml`.
 - 노트북 러너 ruda-laptop 등록·서비스·Windows 명령 확인 끝(2026-12-01). import-auto에 워크플로 넣음(52a3d4e). 첫 실제 배포 결과는 HANDOFF에.
 - 실제 배포(12-02까지 Deploy #1~#7): #2~#4는 연결기 재시작 실패(서버 배포는 됨) → PID 파일 방식으로 고침 → #7에서 연결기 재시작까지 성공(경고 0개).
 

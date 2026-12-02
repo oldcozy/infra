@@ -1,7 +1,17 @@
 # 써봄(blog-auto)에 넣을 워크플로 (infra가 만든 틀, 2026-12-02)
 
 써봄 메인 세션이 이 두 파일을 **그대로** blog-auto 저장소에 넣는다. 고칠 일이 생기면 infra에서 고쳐 다시 전달한다.
-실제 노트북에서는 아직 한 번도 돌리지 않았다(**실제 확인 안 함**). 이 PC에서는 가짜 저장소·가짜 Windows 명령으로만 시험했다.
+실제 노트북 첫 실행(2026-12-02 Deploy #1)은 **빌드 중 C 드라이브가 가득 차 WSL이 내려가는 장애**로 끝났다(infra `docs/HANDOFF.md` 장애 기록). 그 뒤 이 틀과 `deploy.sh`를 고쳤다(아래 "12-02 장애 뒤 바꾼 것"). 고친 것은 이 PC에서 가짜 저장소·가짜 docker·가짜 Windows 명령으로만 시험했다(**실제 노트북 확인 안 함**).
+
+## 12-02 장애 뒤 바꾼 것 (deploy.yml을 써봄에 다시 넣어야 한다)
+
+- **디스크 여유 확인**(`DISK_MIN_FREE_GB`): 받기·DB 덤프·빌드 전에 `/`(Docker 데이터) 10GB, `/mnt/c` 10GB, `/mnt/d` 20GB를 본다. 하나라도 모자라면 아무것도 바꾸지 않고 실패한다. 지금 여유는 기록에 찍힌다(`dry_run`에서도).
+- **한 서비스씩 빌드**: `docker compose build backend` → `worker` → `frontend` → `docker compose up -d --no-build`. 한꺼번에 빌드하던 `up -d --build`는 쓰지 않는다.
+  - 순서 근거(써봄 `docker-compose.yml` 기준): backend와 worker는 둘 다 `build: ./backend`(같은 Dockerfile)지만 `image:`가 없어 이미지 이름이 따로다(`blog-auto-backend`, `blog-auto-worker`). backend를 빌드해도 worker 이미지는 안 바뀐다. 그래서 worker도 빌드하되 backend 바로 뒤에 둔다 → 층(layer)을 전부 캐시에서 가져와 몇 초에 끝나고 디스크도 더 안 쓴다(실제 빌드 일은 한 번). 무거운 frontend(`npm ci` + `next build`)는 마지막에 혼자 돈다.
+  - 병렬 제한을 설정(`COMPOSE_PARALLEL_LIMIT` 등)에 맡기지 않고 명령을 따로 부르는 이유: compose 버전마다 빌드 방식(bake)이 달라 설정이 안 먹을 수 있다. 명령을 하나씩 부르면 버전과 상관없이 한 번에 하나만 빌드된다.
+  - 빌드가 하나라도 실패하면 `up`을 하지 않는다 → 떠 있던 컨테이너는 옛 이미지로 그대로 돈다. `up`에는 `--no-build`를 붙여 켜는 단계에서 몰래 빌드하지 않게 했다.
+- **마지막으로 성공한 배포 기록**: 배포가 끝까지 성공하면 그 커밋을 운영 저장소의 git 참조 `refs/infra-deploy/last-ok`에 적는다(`.git` 안이라 작업 트리는 그대로). 바뀐 파일은 "그 기록 → 새 커밋"으로 센다. 받기 뒤 빌드가 죽으면 다음 실행에서 새 커밋이 없어도 다시 빌드한다.
+- **`FIRST_FULL: "1"`**: 그 기록이 아직 없으면 한 번은 바뀐 파일과 상관없이 빌드·연결기 재시작을 한다. 지금 노트북(새 코드 + 옛 이미지, 기록 없음)을 다음 배포가 반드시 고치게 하는 장치다.
 
 | 이 폴더 | blog-auto에 넣을 곳 | 하는 일 |
 |---|---|---|
@@ -16,7 +26,7 @@
 - 테스트: `cd backend && python -m pytest -q -p no:cacheprovider`(Python 3.12, `requirements-dev.txt`, 글꼴 `fonts-nanum`), `cd frontend && npm ci && npx tsc --noEmit`(Node 24).
   - slow(카드 조합 11개)도 빼지 않고 전부 돌린다. 배포 문턱이라 빠진 것이 없어야 하고, 깨끗한 리눅스 컨테이너(python:3.12-slim)에서 전체 1170개가 **5분 33초**였다(2026-12-02, 회사 PC WSL Docker에서 잼. 회사 PC Windows의 11분보다 빠르다). 시간 제한 30분.
 - 운영 폴더 `/mnt/d/prod/app`(= `D:\prod\app`), 서버 `.env`의 `COMPOSE_FILE`이 `docker-compose.server.yml`을 합친다.
-- 다시 빌드하는 경로: `backend/`, `frontend/`, `docker-compose*.yml`, `.dockerignore` (deploy.ps1과 같은 규칙). 명령 `docker compose up -d --build`.
+- 다시 빌드하는 경로: `backend/`, `frontend/`, `docker-compose*.yml`, `.dockerignore` (deploy.ps1과 같은 규칙). 명령은 `docker compose build backend` → `worker` → `frontend` → `docker compose up -d --no-build`(서비스 이름이 바뀌거나 늘면 infra에 알려 주세요).
 - DB 덤프를 남기는 경로: `backend/alembic/versions/`. 덤프는 `D:\prod\backups\before-<커밋>-<시각>.dump`(새 파일만 만들고 지우지 않는다).
 - 진행 중 작업 수: `docker compose exec -T backend python -m app.ops busy`(안 되면 worker). 숫자 줄이 없으면 infra `laptop/watchdog/busy-count.sh`의 써봄 칸으로 다시 센다.
 - 응답 확인: WSL 안 `8000/health`·`3000/`, Windows 쪽은 `.env`의 `TRIAL_AGENT_API_BASE` 주소 먼저 → `127.0.0.1`(하나만 응답해도 정상).
@@ -62,41 +72,57 @@
 1. 위 "PID 파일" 수정(`scripts/trial_agent.py`)과 테스트. 커밋 예: `feat(trials): 연결기가 시작할 때 PID 파일 쓰기`.
 2. `ci.yml`, `deploy.yml`을 `.github/workflows/`에 그대로 넣기. 커밋 예: `ci(cicd): 자동 시험·배포 워크플로 넣기`. (배포 스크립트 쪽을 고치면 `fix(server): ...`)
 3. 문서(`docs/SERVER_SETUP.md` 10절) 갱신.
-4. push는 아래 "첫 배포 순서"를 사용자가 정한 대로.
+4. push는 아래 "다시 배포하는 순서"를 사용자가 정한 대로.
 
 ### infra 메인
 - 이 브랜치(`oldcozy/cicd`)를 `main`에 합친다. 써봄 `deploy.yml`은 `oldcozy/infra`의 `main`에서 `deploy.sh`를 받는다(합치기 전에 시험하려면 blog-auto 저장소 변수 `INFRA_REF`에 브랜치 이름).
 
-## 첫 배포 순서 (제안. 최종은 사용자가 정한다)
+## 다시 배포하는 순서 (2026-12-02 장애 뒤. 최종은 사용자가 정한다)
 
-지금 상태(2026-12-02): 써봄 `main`은 31커밋이 올라가 있고(워크플로 없음), 서버 노트북은 그 전 버전이다. 서버의 백엔드에는 아직 `python -m app.ops busy`가 없고, 떠 있는 연결기는 PID 파일을 쓰지 않는다. 31커밋에는 DB 변경(Alembic)과 연결기 코드 변경이 들어 있다.
+### 첫 배포에서 있었던 일
+- 워크플로를 넣은 push 뒤 Deploy #1이 36커밋을 한 번에 반영했다. 받기(merge)는 됐고, `docker compose up -d --build`가 backend·worker·frontend를 한꺼번에 빌드하던 중 C 드라이브가 0바이트가 되어 WSL이 내려갔다(루다·써봄 약 35분 중단).
+- 고쳐 쓴다: 이 문서의 예전 판은 "그 커밋들에 DB 변경(Alembic)이 들어 있다"고 적었는데 **틀린 말이었다**. 써봄 메인이 확인한 바로는 그 범위에 `backend/alembic/versions/` 변경이 없다. 그래서 그때도, 다음 배포에서도 DB 덤프는 돌지 않는다(돌 필요가 없다).
 
-워크플로를 넣는 커밋을 그냥 push하면: CI가 돌고 → 성공하면 Deploy가 **31커밋+워크플로를 한 번에** 서버에 반영한다(러너가 아직 없으면 등록될 때까지 줄 서 있다가 등록되는 순간 돈다).
+### 지금 상태
+- 운영 폴더(`D:\prod\app`)는 새 커밋 `359eef2`까지 받아졌다. **이미지는 옛 것**(빌드를 못 끝냄)이고 컨테이너도 옛 이미지로 돈다. 연결기도 옛 코드다.
+- 성공 기록(`refs/infra-deploy/last-ok`)은 없다(옛 `deploy.sh`는 기록을 남기지 않았다).
+- WSL 디스크는 D 드라이브로 옮겼다(`D:\wsl\Ubuntu`). C는 약 31GB, D는 약 740GiB 여유(12-02 기준).
+- 써봄에 들어 있는 `deploy.yml`은 **옛 틀**(한꺼번에 빌드)이다. **새 틀을 넣기 전에는 Deploy를 돌리지 않는다.**
 
-| 안 | 순서 | 좋은 점 | 나쁜 점 |
-|---|---|---|---|
-| **A (추천)** | 워크플로·PID 커밋을 **메시지에 `[skip ci]`** 를 넣어 push(자동으로 아무것도 안 돎) → Actions에서 **CI**를 손으로 Run → **Deploy**를 `dry_run`으로 Run → 한가한 때 Deploy를 `dry_run` 없이 Run | 첫 실행을 사람이 고른 때에, 미리 본 뒤에 한다. 러너·토큰·git·진행 중 작업 세기를 dry_run으로 먼저 확인. DB 덤프·연결기 재시작까지 새 방식으로 한 번에 검증 | 손으로 세 번 누른다. 손으로 돌린 Deploy는 CI 결과를 기다리지 않으므로 CI 초록을 직접 보고 누른다 |
-| B | 워크플로 커밋을 그냥 push → CI 성공 뒤 자동 배포 | 손이 안 간다 | 처음 도는 배포가 곧 31커밋 반영이다. 시각을 못 고르고 dry_run을 먼저 못 본다 |
-| C | 먼저 노트북에서 옛 `deploy.ps1`로 31커밋을 손 반영 → 그 뒤 워크플로 push | 큰 반영을 익숙한 방법으로 | 원격 데스크톱·PowerShell(불안정)이 필요하다. 서버의 옛 deploy.ps1은 DB 덤프를 안 남긴다. 새 방식 검증은 따로 해야 한다 |
-
-A안 자세히
-1. (사용자) 위 "사용자" 1~3번을 먼저 끝낸다. (infra 메인) 이 브랜치를 `main`에 합친다.
-2. (써봄 메인) PID 커밋 + 워크플로 커밋을 만들고, **push하는 마지막 커밋의 메시지에 `[skip ci]`** 를 넣어 push(제목이 길어지면 본문에 한 줄로 넣어도 된다). 예: 제목 `ci(cicd): 자동 시험·배포 워크플로 넣기`, 본문 `[skip ci] 첫 배포는 손으로 돌린다`. GitHub은 push의 마지막 커밋 메시지에 `[skip ci]`가 있으면 push로 도는 워크플로를 건너뛴다 → CI가 안 돌고 Deploy도 안 돈다. (push 뒤 Actions에 새 실행이 없는지 본다. 혹시 CI가 돌았다면 Deploy가 따라 돌기 전에 그 CI를 취소한다.)
-3. (사용자) blog-auto → Actions → **CI** → Run workflow(main). 둘 다 초록인지 본다(백엔드 약 6~10분).
-4. (사용자) Actions → **Deploy** → Run workflow → `dry_run` 체크. 기록에 "받을 커밋"(31개+), "진행 중 작업", "(dry-run) 받기 전 준비"(DB 덤프), "(dry-run) sh -c ...(빌드)", "(dry-run) schtasks.exe /End ..."가 나오고 초록이면 러너·토큰·git이 맞다. **아무것도 바뀌지 않는다.**
-5. (사용자) 체험단 신청·글 생성이 없는 한가한 때에 Deploy를 `dry_run` 없이 Run. 진행 중 작업이 있으면 끝나길 기다렸다가(최대 70분) → DB 덤프 → 받기 → 빌드 → 응답 확인 → 연결기 끝내기·켜기.
-   - 이 첫 번에는 서버에 `app.ops`가 없어 "앱의 진행 중 작업 명령이 숫자를 못 냄 → busy-count.sh로 다시 세요"가 나오는 것이 정상이다.
-   - 떠 있던 옛 연결기는 PID 파일이 없다. 작업 끝내기로 꺼지고, 새로 뜬 연결기(새 코드)가 PID 파일을 써서 "새 연결기 PID ..."가 나와야 한다.
-   - 결과는 실행 요약(Summary)의 "sseobom 배포" 표. `D:\prod\backups`에 `before-....dump`가 생겼는지 본다.
+### 순서
+1. (infra 메인) 이 브랜치(`oldcozy/cicd`)를 `main`에 합치고 올린다. 써봄·루다 워크플로는 `oldcozy/infra`의 `main`에서 `deploy.sh`를 받는다.
+2. (사용자, 노트북 cmd. 권하는 확인) 남은 공간을 한 번 본다. `/` 10GB, `/mnt/c` 10GB, `/mnt/d` 20GB보다 많아야 배포가 시작된다.
+   ```
+   wsl -d Ubuntu --exec df -h / /mnt/c /mnt/d
+   wsl -d Ubuntu --exec docker system df
+   ```
+3. (써봄 메인) 새 `deploy.yml`을 `.github/workflows/deploy.yml`에 **그대로** 넣고, 커밋 메시지에 `[skip ci]`를 넣어 push한다(`ci.yml`은 그대로). 예: 제목 `ci(cicd): 배포 틀 갱신(디스크 확인, 한 서비스씩 빌드)`, 본문 `[skip ci] 배포는 손으로 돌린다`. push 뒤 Actions에 새 실행이 없는지 본다.
+   - `[skip ci]`를 빠뜨려도 위험하지는 않다: CI가 통과하면 자동 배포가 새 방식(디스크 확인 → 한 서비스씩 빌드)으로 전부 한다. 시각을 고르지 못할 뿐이다.
+4. (사용자) blog-auto → Actions → **Deploy** → Run workflow → **`dry_run` 체크**. 아무것도 바뀌지 않는다. 기록에서 볼 것:
+   - `마지막 성공 배포 기록 없음` 과 `성공 기록이 없는 첫 배포(FIRST_FULL) → 바뀐 파일과 상관없이 빌드·연결기 재시작을 해요`
+   - `디스크 여유: / …GB (기준 10GB)`, `/mnt/c …(기준 10GB)`, `/mnt/d …(기준 20GB)`. 모자라면 여기서 빨간색으로 끝난다(실제 실행도 똑같이 멈춘다). `/var/lib/docker`는 `/`와 같은 숫자가 나오는 것이 정상이다.
+   - `(dry-run) sh -c "for s in backend worker frontend; do …"` (한 서비스씩 빌드), `(dry-run) schtasks.exe /End …`(연결기)
+5. (사용자) 체험단 신청·글 생성이 없는 한가한 때에 Deploy를 **`dry_run` 없이** Run. `force`는 체크하지 않아도 된다(기록이 없어서 저절로 전부 한다. 체크해도 결과는 같다).
+   - 차례: 진행 중 작업 기다림(최대 70분) → 받기(3번의 워크플로 커밋) → `== 빌드: backend` → `== 빌드: worker`(캐시라 금방) → `== 빌드: frontend` → `== 켜기` → 응답 확인 → 연결기 끝내기·켜기 → `성공 기록: <커밋>`.
+   - 서버에 아직 `app.ops`가 없어 "앱의 진행 중 작업 명령이 숫자를 못 냄 → busy-count.sh로 다시 세요"가 나오는 것은 정상이다.
+   - 떠 있던 옛 연결기는 PID 파일이 없다. 작업 끝내기로 꺼지고, 새로 뜬 연결기(새 코드)가 PID 파일을 써서 "새 연결기 PID …"가 나와야 한다.
+   - 결과는 실행 요약(Summary)의 "sseobom 배포" 표. 써봄 메인이 화면과 연결기를 확인한다.
 6. 그다음부터는 `[skip ci]` 없이 push하면 CI → Deploy가 자동으로 돈다.
 
-실패했을 때
-- "연결기 재시작 실패": 서버 반영은 된 것이다. 노트북에서 작업 스케줄러 `blog-auto 체험단 연결기`가 실행 중인지 보고(5분 안에 infra watchdog이 꺼진 작업을 다시 켠다), 로그 `%LOCALAPPDATA%\blog-auto\trial-agent\connector.log`를 본다.
+중간에 실패하면: 원인을 고친 뒤 **Deploy를 다시 Run만 하면 된다**(`force` 필요 없음). 성공 기록이 없거나 옛 커밋에 머물러 있어서, 새 커밋이 없어도 빌드부터 다시 한다.
+
+### 실패했을 때
+- "디스크 여유가 모자라요": 아무것도 바뀌지 않았다. 노트북에서 공간을 비운 뒤 다시 Run. Docker가 쓰는 양은 `wsl -d Ubuntu --exec docker system df`. 무엇을 지울지는 infra 메인과 정한다(지금은 자동으로 지우지 않는다).
+- "빌드 실패: <서비스>": 컨테이너는 옛 이미지로 그대로 돈다(서비스는 계속됨). 받기는 이미 됐으므로 운영 폴더는 새 커밋이다. 기록의 그 서비스 끝 15줄을 보고 고친 뒤 다시 Run.
+- "연결기 재시작 실패": 서버 반영은 된 것이다. 노트북에서 작업 스케줄러 `blog-auto 체험단 연결기`가 실행 중인지 보고(5분 안에 infra watchdog이 꺼진 작업을 다시 켠다), 로그 `%LOCALAPPDATA%\blog-auto\trial-agent\connector.log`를 본다. 성공 기록은 안 바뀌므로 다음 Run이 연결기를 다시 켠다.
 - "받기 전 준비 명령이 실패": DB 덤프를 못 남겨 아무것도 받지 않은 것이다. postgres 컨테이너 상태를 본다. 덤프 없이 가려면 `no_backup` 체크.
-- "health 확인 실패": `docker compose logs backend`(노트북 cmd: `wsl -d Ubuntu --cd /mnt/d/prod/app --exec docker compose logs --tail 50 backend`).
+- "health 확인 실패": `docker compose logs backend`(노트북 cmd: `wsl -d Ubuntu --cd /mnt/d/prod/app --exec docker compose logs --tail 50 backend`). 성공 기록은 안 바뀐다.
+- 배포가 죽어(WSL 꺼짐 등) `C:\ProgramData\infra-deploy\deploying`이 남았으면 watchdog이 30분 쉰다. Actions에 도는 Deploy가 없는 것을 확인하고 cmd에서 `del C:\ProgramData\infra-deploy\deploying`.
 
 ## 수동 실행
-Actions → Deploy → Run workflow: `force`(새 커밋이 없어도 다시 빌드·연결기 재시작), `no_wait`(진행 중 작업 안 기다림), `no_backup`(DB 덤프 건너뜀), `dry_run`(시험).
+Actions → Deploy → Run workflow: `force`(새 커밋이 없어도 다시 빌드·연결기 재시작), `no_wait`(진행 중 작업 안 기다림), `no_backup`(DB 덤프 건너뜀), `dry_run`(시험. 디스크 여유는 실제로 재서 찍는다).
+
+성공 기록 보기(노트북 cmd): `git -C D:\prod\app rev-parse --short refs/infra-deploy/last-ok` (없으면 오류가 나온다 = 아직 성공한 배포 없음).
 
 ## 비상: 손 배포 (지금까지 하던 방법)
 노트북에서 `powershell -ExecutionPolicy Bypass -File scripts\server\deploy.ps1`(D:\prod\app). 먼저 Actions에 도는 Deploy가 없는지 보고,
@@ -112,14 +138,15 @@ watchdog이 그동안 WSL을 다시 켜지 않게 cmd에서 `type nul > C:\Progr
 | `-NoWait` | 수동 실행 `no_wait` | |
 | DB 변경이 들어오면 받기 전 `pg_dump`(실패·1KB 미만이면 안 받음), `-NoBackup` | `PRE_PATHS_REGEX` + `PRE_CMD`, 수동 실행 `no_backup` | 같은 폴더·같은 파일 이름 규칙. 시간 제한 10분 |
 | 받기(ff만) | `deploy.sh` 4단계 | 같음. 이때부터 `C:\ProgramData\infra-deploy\deploying` 표시(watchdog이 쉼) |
-| 앱 코드가 바뀌었을 때만 `docker compose up -d --build`(30분 제한), `-Force` | `SETUP_PATHS_REGEX` + `SETUP_CMD`, 수동 실행 `force` | 같은 경로 규칙. **달라진 점: 빌드 명령이 실패하면 배포를 실패로 끝낸다**(deploy.ps1은 종료 코드를 안 봤다) |
+| 앱 코드가 바뀌었을 때만 `docker compose up -d --build`(30분 제한), `-Force` | `SETUP_PATHS_REGEX` + `SETUP_CMD`, 수동 실행 `force` | 같은 경로 규칙. **달라진 점**: 한꺼번에가 아니라 backend → worker → frontend를 차례로 빌드한 뒤 `up -d --no-build`(서비스마다 20분 제한). 빌드가 실패하면 컨테이너는 그대로 두고 배포를 실패로 끝낸다(deploy.ps1은 종료 코드를 안 봤다). 바뀐 파일은 서버 HEAD가 아니라 **마지막으로 성공한 배포**부터 센다 |
 | Windows 쪽 응답 확인: `.env`의 `TRIAL_AGENT_API_BASE` 주소 먼저 → 127.0.0.1, 8000 `/health`·3000 `/`, 하나라도 응답하면 정상 | `WIN_HEALTH_URLS` + `WIN_HEALTH_HOST_ENV` | 같음. 그 주소는 로그에 찍지 않는다. 주소마다 120초 |
 | 60초 응답 없고 컨테이너는 정상이면 그 서비스만 재시작(1회), 컨테이너가 비정상이면 재시작 안 함 | `WIN_HEALTH_RESTART: backend frontend` | "컨테이너 정상"은 `docker inspect` 대신 **WSL 안에서 같은 포트가 응답하는지**(`HEALTH_URLS`)로 본다. WSL 안도 실패면 재시작하지 않는다 |
 | (없음) | `HEALTH_URLS`: WSL 안 8000·3000 확인 | 더해짐 |
 | 컨테이너 목록 출력 | `docker compose ps` | 같음 |
 | 연결기 코드(`scripts/*.py`·`*.ps1`)가 바뀌었거나 `-Force`면 연결기 다시 켜기: 작업 Stop → 남은 python 끄기(WMI) → Run → 떴는지 확인(WMI) | `AGENT_RESTART: task` + PID 파일 | 위 "연결기 재시작 방법". WMI 대신 PID 파일. **써봄 쪽 PID 파일 수정이 있어야 확인이 된다** |
 | 작업이 등록 안 됐거나 '사용 안 함'이면 건너뜀 | (없음) | **빠짐**: 작업을 못 켜면 "연결기 재시작 실패"로 끝난다(서버 노트북에는 작업이 늘 있어서 알림이 되는 쪽을 골랐다) |
-| 단계마다 시간 제한 | 진행 중 작업 세기 90초, 덤프 10분, 빌드 30분, 응답 확인 주소마다 120초, 연결기 120초, 워크플로 전체 240분 | `git merge`·`docker compose restart`에는 따로 없다(워크플로 전체 제한만) |
+| 단계마다 시간 제한 | 진행 중 작업 세기 90초, 덤프 10분, 빌드 서비스마다 20분·켜기 10분, 응답 확인 주소마다 120초, 연결기 120초, 워크플로 전체 270분 | `git merge`·`docker compose restart`에는 따로 없다(워크플로 전체 제한만) |
 | 응답 확인 실패면 끝 코드 1(연결기 재시작은 한 뒤) | 같음(Actions가 빨간색) | |
 | 결과 요약 | 기록 끝 "요약" + 실행 요약(Summary) 표 | |
 | (없음) | 루다 배포와 겹치지 않게 노트북 잠금, 배포 중 표시 파일(1분마다 시각 새로 고침, 끝·실패·취소 때 지움) | 더해짐 |
+| (없음) | 받기 전 디스크 여유 확인(`DISK_MIN_FREE_GB`), 성공 기록(`refs/infra-deploy/last-ok`)과 `FIRST_FULL` | 더해짐(12-02 장애 뒤) |
