@@ -9,6 +9,8 @@
 | watchdog 하나: WSL 굳음·health 실패 → 다시 띄움/다시 켬 | `watchdog\watchdog.cmd` → `watchdog.prom` | 1분마다 |
 | 메모리 기록·연결기 켜 두기 | `watchdog\agents-memory.ps1` → `memory.log`, `agents.prom` | 5분마다 |
 
+OCI 서버가 아직 없으면 먼저 `oci-retry\README.md`(무료 ARM 자리 잡기 재시도, WSL 타이머)를 본다.
+
 설정(경로·주소·기준 분)은 `config.cmd` 한 곳. watchdog 규칙과 써봄 watchdog에서 옮기는 순서는 `watchdog\README.md`.
 
 > 명령은 **cmd**에 붙여 넣는다(PowerShell 아님). "관리자"라고 적힌 곳만 관리자 권한 cmd.

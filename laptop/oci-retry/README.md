@@ -1,0 +1,70 @@
+# OCI 무료 서버 자리 잡기 (서버 노트북에서 계속 재시도)
+
+OCI 무료 ARM 서버(`infra-monitor`)는 도쿄에서 계속 "Out of capacity"다. 자리가 날 때까지 **서버 노트북 WSL**이 5분마다 만들기를 시도한다. 브라우저 로그인은 1시간쯤에 풀리지만 API 키는 안 풀린다.
+
+- 만드는 것: `VM.Standard.A1.Flex` **2 OCPU / 12GB**(무료 한도 전부), Canonical Ubuntu 24.04, 부트 볼륨 기본 크기, 이미 있는 공용 서브넷, 공인 IP 자동, SSH 공개 키는 `infra-monitor.pub`.
+- 무료 한도를 넘는 크기는 스크립트가 거절한다. 네트워크는 새로 만들지 않는다. 같은 이름 서버가 이미 있으면 아무것도 안 한다.
+- 만들어지면 표시 파일(`created`)을 남기고 더 시도하지 않는다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `oci_retry.py` | 한 번 시도(자리 없으면 조용히 끝) |
+| `setup-key.sh` | API 키와 설정을 WSL `~/.oci`에 넣기 |
+| `install.sh` | 파이썬 `oci` 설치, systemd 타이머 걸기(`remove`로 지움) |
+| `infra-monitor.pub` | 서버에 넣을 SSH 공개 키(개인 키는 회사 PC에만) |
+| `test_oci_retry.py` | 가짜 OCI로 하는 시험 |
+
+## 순서 (사용자, 서버 노트북)
+
+> 명령은 **cmd**에 한 줄씩 붙여 넣는다. `<...>`는 바꿔 넣는다.
+
+### 1. API 키 만들기 (노트북 브라우저, OCI 콘솔)
+1. 오른쪽 위 프로필 → **User settings** → **Tokens and keys**(또는 API keys) → **Add API key**.
+2. **Generate API key pair** → **Download private key**(`.pem` 파일이 내려받기 폴더에 생김) → **Add**.
+3. 뜨는 **Configuration file preview** 글을 **Copy** → 메모장에 붙여 넣고 내려받기 폴더에 `oci-config.txt`로 저장. (`key_file=` 줄은 그대로 둬도 된다. 스크립트가 고친다.)
+
+키 내용은 채팅·메일에 붙이지 않는다.
+
+### 2. infra 받기
+```
+cd /d D:\prod\infra && git pull
+```
+(폴더가 없으면 `git clone https://github.com/oldcozy/infra.git D:\prod\infra`)
+
+### 3. 키를 WSL에 넣기
+```
+wsl -d Ubuntu --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/setup-key.sh /mnt/c/Users/<윈도우 사용자>/Downloads/oci-config.txt /mnt/c/Users/<윈도우 사용자>/Downloads/<내려받은 키>.pem
+```
+"넣었다"와 "지역: ap-tokyo-1"이 나오면 된다. 그 뒤 내려받기 폴더의 두 파일은 지운다.
+
+### 4. 타이머 걸기 (root)
+```
+wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/install.sh
+```
+끝에 "지금 한 번 시도" 결과가 나온다. `자리 없음: 2 OCPU / 12GB`면 정상으로 돌고 있는 것이다.
+
+### 5. 확인
+```
+wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
+```
+| 기록 | 뜻 |
+|---|---|
+| `자리 없음` | 정상. 계속 시도 중 |
+| `만들어짐` + `주소: 공인 ...` | 잡힘. `monitor/SETUP.md`로 넘어간다 |
+| `이미 있음` | 같은 이름 서버가 있어서 멈춤 |
+| `잠시 쉼 ... 429` | 요청이 잦다고 함. 알아서 다음에 다시 |
+| `문제: ...` | 사람이 봐야 함(키·설정·서브넷). 고칠 때까지 5분마다 같은 줄이 쌓인다 |
+
+타이머 상태: `wsl -d Ubuntu --exec systemctl list-timers infra-oci-retry.timer`
+
+## 바꾸기·멈추기
+- 멈추고 지우기: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/install.sh remove`
+- 서버가 만들어진 뒤에는 타이머가 아무것도 안 한다. 지워도 되고 둬도 된다. 서버를 지우고 다시 잡으려면 `~/.local/state/infra-oci/created`를 지운다.
+- 작은 크기도 받기(2/12가 안 되면 1 OCPU/6GB): 서비스 파일에 `Environment=OCI_SIZES=2:12,1:6`을 넣는다. 기본은 2/12만.
+- 간격: `OCI_RETRY_INTERVAL=10min`을 앞에 주고 `install.sh`를 다시 돌린다. 5분보다 짧게 하지 않는다(429).
+- 만든 API 키를 없애려면 콘솔 같은 화면에서 지우고, WSL에서 `rm -r ~/.oci`.
+
+## 알아 둘 것
+- `wsl --shutdown`(watchdog)이나 재부팅 뒤에도 타이머는 WSL이 켜지면 2분 뒤부터 다시 돈다.
+- 무료 한도 근거: Oracle 문서 "Always Free Resources"(2026-12-02 확인) — A1은 월 1,500 OCPU시간·9,000GB시간 = 2 OCPU/12GB, 홈 지역에서만.
+- 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 9개 통과(2026-12-02, 회사 PC). **실제 노트북·실제 키로는 아직 안 돌려 봤다.**
