@@ -4,8 +4,10 @@ rem wsl --shutdown(루다·써봄을 함께 끊음)은 여기 한 곳에서만 �
 rem   1) 배포 중 표시(%DEPLOY_FLAG%)가 있으면 쉰다. deploy.sh가 1분마다 파일 시각을 새로 고친다.
 rem      시각이 30분 넘게 그대로인 표시(배포가 죽고 남은 것)만 무시한다. 배포가 30분 넘게 걸려도 살아 있으면 계속 쉰다
 rem   2) WSL이 60초 안에 응답 없으면(굳음) → wsl --shutdown 후 다시 켬 (다시 켠 뒤 5분은 또 안 함)
-rem   3) 앱마다 Windows에서 127.0.0.1 health 확인(루다 8100, 써봄 8000), 연속 실패를 분으로 센다
-rem        3분 → WSL 안에서 같은 주소가 응답하면 Windows 중계 꼬임(12-01 장애) → WSL 다시 켜기로
+rem   3) 앱마다 Windows에서 health 확인(연결기가 쓰는 길), 연속 실패를 분으로 센다
+rem        루다: 127.0.0.1:8100 하나. 써봄: Tailscale 주소 먼저, 그다음 127.0.0.1:8000. 하나라도 200이면 정상
+rem        (써봄 127.0.0.1:8000은 Aside가 일하는 동안 거부되는 일이 있어, 그것만 보면 멀쩡한데 WSL을 끄게 된다)
+rem        3분 → WSL 안의 127.0.0.1 포트가 응답하면 Windows 중계 꼬임(12-01 장애) → WSL 다시 켜기로
 rem              WSL 안에서도 응답 없으면 그 앱 컨테이너만 다시 띄움(docker compose up -d, restart)
 rem       12분 → WSL 다시 켜기로
 rem   4) WSL을 다시 켜야 하면 먼저 진행 중 Aside·워커 작업 수를 센다(busy-count.sh). 있으면 최대 30분 기다림
@@ -25,7 +27,7 @@ del /q "%STATE_DIR%\wsl-*.ok" >nul 2>&1
 for %%f in ("%LOG%") do if %%~zf GTR 1048576 move /y "%LOG%" "%STATE_DIR%\watchdog.prev.log" >nul
 
 rem ---- 상태 읽기(파일 하나에 숫자 하나) ----
-for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :load %%v
+for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt sseobom_fails sseobom_relay sseobom_ctr sseobom_alt) do call :load %%v
 rem 지난 회차에 본 표시 파일 시각(글자 그대로 비교만 하므로 날짜 형식·언어와 상관없음)
 set "deploy_mtime="
 if exist "%STATE_DIR%\deploy_mtime" set /p deploy_mtime=<"%STATE_DIR%\deploy_mtime"
@@ -112,26 +114,46 @@ goto finish
 
 rem =====================================================================
 rem %1 = 이름(ruda/sseobom, 상태 변수 앞이름), %2 = 설정 앞이름(RUDA/SSEOBOM)
+rem 첫째 주소(_HEALTH), 안 되면 둘째 주소(_HEALTH_ALT, 비면 안 봄). 하나라도 200이면 정상(실패로 세지 않음).
+rem <이름>_alt = 지난 회차에 첫째는 실패하고 둘째만 응답했는지(1/0). 로그를 바뀔 때만 남기려고 둔다
 :check_app
 set "A=%~1"
 set "URL=!%~2_HEALTH!"
+set "URL2=!%~2_HEALTH_ALT!"
+set "INURL=!%~2_HEALTH_WSL!"
+if not defined INURL set "INURL=!URL!"
 set "ADIR=!%~2_DIR!"
 set "ASVC=!%~2_SERVICE!"
 set "CODE=000"
 for /f %%c in ('curl.exe -s -o nul -m 10 -w "%%{http_code}" "%URL%" 2^>nul') do set "CODE=%%c"
 if "!CODE!"=="200" (
-    if !%A%_fails! GTR 0 call :log "%A% 응답 돌아옴(!%A%_fails!분 만에)"
-    set "%A%_fails=0"
-    set "%A%_relay=0"
-    exit /b 0
+    set "%A%_alt=0"
+    goto app_ok
 )
+set "TRIED=%URL% 코드 !CODE!"
+if not defined URL2 goto app_fail
+set "CODE2=000"
+for /f %%c in ('curl.exe -s -o nul -m 10 -w "%%{http_code}" "%URL2%" 2^>nul') do set "CODE2=%%c"
+set "TRIED=!TRIED!, %URL2% 코드 !CODE2!"
+if not "!CODE2!"=="200" goto app_fail
+if not "!%A%_alt!"=="1" call :log "%A% 첫째 주소 응답 없음(%URL% 코드 !CODE!), 둘째 주소(%URL2%)는 200 → 정상으로 봄"
+set "%A%_alt=1"
+
+:app_ok
+if !%A%_fails! GTR 0 call :log "%A% 응답 돌아옴(!%A%_fails!분 만에)"
+set "%A%_fails=0"
+set "%A%_relay=0"
+exit /b 0
+
+:app_fail
+set "%A%_alt=0"
 set /a %A%_fails+=1
 set "F=!%A%_fails!"
-if !F!==1 call :log "%A% 응답 없음(Windows→%URL%, 코드 !CODE!) - 지켜봄"
+if !F!==1 call :log "%A% 응답 없음(Windows→!TRIED!) - 지켜봄"
 if !F!==%RESTART_AFTER% (
-    rem WSL 안에서 같은 주소를 불러 본다. 응답하면 앱은 살아 있고 Windows 쪽 중계만 꼬인 것
+    rem WSL 안에서 그 앱의 127.0.0.1 포트를 불러 본다. 응답하면 앱은 살아 있고 Windows 쪽 중계만 꼬인 것
     set "IN=000"
-    for /f %%c in ('%WSL_EXE% -d %WSL_DISTRO% --exec curl -s -o /dev/null -m 10 -w "%%{http_code}" "%URL%" 2^>nul') do set "IN=%%c"
+    for /f %%c in ('%WSL_EXE% -d %WSL_DISTRO% --exec curl -s -o /dev/null -m 10 -w "%%{http_code}" "%INURL%" 2^>nul') do set "IN=%%c"
     if "!IN!"=="200" (
         set "%A%_relay=1"
         call :log "%A% %RESTART_AFTER%분 응답 없음, WSL 안에서는 응답함 → Windows 중계 꼬임으로 봄(12-01과 같음)"
@@ -143,7 +165,7 @@ if !F!==%RESTART_AFTER% (
     )
 )
 if "!%A%_relay!"=="1" if !F! GEQ %RESTART_AFTER% (
-    set "NEED_WSL=%A% Windows→127.0.0.1 중계 꼬임 !F!분"
+    set "NEED_WSL=%A% Windows 쪽 중계 꼬임 !F!분"
     exit /b 0
 )
 if !F! GEQ %WSL_AFTER% set "NEED_WSL=%A% !F!분 넘게 응답 없음"
@@ -199,7 +221,7 @@ exit /b 0
 
 rem ---- 5) 저장·기록 ----
 :finish
-for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr sseobom_fails sseobom_relay sseobom_ctr) do call :save %%v
+for %%v in (wsl_restarts cooldown deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt sseobom_fails sseobom_relay sseobom_ctr sseobom_alt) do call :save %%v
 > "%STATE_DIR%\deploy_mtime" echo(!deploy_mtime!
 set "TMPF=%METRICS_DIR%\watchdog.prom.tmp"
 > "%TMPF%" echo # HELP laptop_watchdog_wsl_restarts_total Times the watchdog ran wsl --shutdown and started WSL again.

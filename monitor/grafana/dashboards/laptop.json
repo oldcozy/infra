@@ -143,8 +143,8 @@
     },
     {
       "type": "stat",
-      "title": "안쪽 확인 (Windows → 127.0.0.1)",
-      "description": "노트북 Windows에서 1분마다 127.0.0.1:8100/api/health(루다), 127.0.0.1:8000/health(써봄)를 부른 결과. 연결기가 쓰는 길과 같다.",
+      "title": "안쪽 확인 (Windows → 앱, 연결기가 쓰는 길)",
+      "description": "노트북 Windows에서 1분마다 앱 health를 부른 결과. 루다는 127.0.0.1:8100, 써봄은 Tailscale 주소(100.118.184.104:8000)와 127.0.0.1:8000 둘 중 하나라도 200이면 1(watchdog과 같은 기준). 길별 결과는 아래 '안쪽 살아 있음'.",
       "id": 3,
       "datasource": {
         "type": "prometheus",
@@ -1053,8 +1053,8 @@
     },
     {
       "type": "timeseries",
-      "title": "안쪽 살아 있음",
-      "description": "",
+      "title": "안쪽 살아 있음 (앱별 + 길별)",
+      "description": "앱별 줄(이름 포트)은 주소 중 하나라도 200이면 1. 길별 줄(main = 첫째 주소, alt = 둘째 주소)은 그 주소 하나의 결과. 써봄 alt(127.0.0.1:8000)는 Aside가 일하는 동안 0이 될 수 있고, main이 1이면 정상이다.",
       "id": 18,
       "datasource": {
         "type": "prometheus",
@@ -1075,6 +1075,15 @@
           "expr": "laptop_inside_up{job=\"laptop\"}",
           "legendFormat": "{{app}} {{port}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_inside_path_up{job=\"laptop\"}",
+          "legendFormat": "{{app}} {{path}} ({{target}})",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
