@@ -6,7 +6,7 @@
 #   DRY_RUN=1 sh deploy.sh ...         작업 트리·docker·Windows는 바꾸지 않고 무엇을 할지만 찍는다(시험용).
 #                                      git fetch(원격 브랜치 정보만 갱신)와 진행 중 작업 세기(읽기)는 한다
 #
-# 순서: 진행 중 작업 대기 → git fetch + merge --ff-only → 바뀐 파일 목록 → 앱 setup/compose
+# 순서: git fetch → 바뀐 파일 목록 → 진행 중 작업 대기 → (받기 전 준비 PRE_CMD) → merge --ff-only → 앱 setup/compose
 #       → health 확인(실패면 실패로 끝남) → 연결기 코드가 바뀌었으면 그 연결기만 다시 켜기 → 요약
 #
 # 설정(필수 *)
@@ -17,23 +17,40 @@
 #   DEPLOY_GIT           git 명령. 기본 git(WSL). 노트북 저장소가 WSL git에서 전부 바뀐 것처럼 보이면 git.exe
 #   SETUP_CMD*           APP_DIR에서 실행할 빌드·실행 명령 (예: sh scripts/server/setup.sh https://...)
 #   SETUP_SKIP_REGEX     바뀐 파일이 전부 이 정규식(grep -E)에 맞으면 SETUP_CMD를 건너뜀. 비면 항상 실행
-#   FORCE                1이면 새 커밋이 없어도 SETUP_CMD와 연결기 재시작을 함(수동 재배포)
+#   SETUP_PATHS_REGEX    (SETUP_SKIP_REGEX 대신) 바뀐 파일 중 하나라도 이 정규식에 맞을 때만 SETUP_CMD 실행(써봄: 앱 코드만)
+#   PRE_CMD              받기 직전에 APP_DIR에서 실행할 명령(예: DB 덤프). 실패하면 아무것도 받지 않고 실패.
+#                        DEPLOY_OLD·DEPLOY_NEW(커밋)를 환경 변수로 받는다. 새 커밋이 있을 때만 돈다
+#   PRE_PATHS_REGEX      바뀐 파일 중 하나라도 이 정규식에 맞을 때만 PRE_CMD 실행. 비면 새 커밋이 있을 때마다
+#   NO_PRE               1이면 PRE_CMD를 건너뜀
+#   FORCE                1이면 새 커밋이 없어도(바뀐 파일이 빌드와 무관해도) SETUP_CMD와 연결기 재시작을 함(수동 재배포)
 #   BUSY_APP             ruda 또는 sseobom: 진행 중 작업 수를 laptop/watchdog/busy-count.sh로 센다(watchdog과 같은 것)
 #   BUSY_COUNT_SH        busy-count.sh 경로. 기본: 이 파일 기준 ../laptop/watchdog/busy-count.sh
-#   BUSY_CMD             (BUSY_APP 대신) 진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 둘 다 비면 기다리지 않음
+#   BUSY_CMD             진행 중 작업 수를 숫자 한 줄로 찍는 명령(APP_DIR에서 실행). 둘 다 비면 기다리지 않음.
+#                        BUSY_APP도 있으면 BUSY_CMD를 먼저 쓰고, 숫자를 못 읽을 때만 BUSY_APP(busy-count.sh)으로 한 번 더 센다
+#                        (써봄: 앱이 주는 명령 python -m app.ops busy가 먼저, 그 명령이 없는 옛 버전이면 busy-count.sh)
 #   WAIT_MAX_MIN         진행 중 작업을 기다릴 최대 분. 기본 70. 넘으면 배포하지 않고 실패
 #   WAIT_INTERVAL_SEC    기본 30
 #   NO_WAIT              1이면 기다리지 않음
 #   HEALTH_URLS*         WSL 안에서 확인할 주소, 빈칸으로 나눔. "주소|글자"면 응답 본문에 그 글자가 있어야 OK
 #   WIN_HEALTH_URLS      Windows 쪽(curl.exe)에서 확인할 주소. 연결기는 Windows에서 붙으므로 virtioproxy 꼬임을 잡는다
-#   WIN_HEALTH_RESTART   Windows 쪽 확인이 처음 실패하면 다시 켤 compose 서비스 이름(1회). 비면 안 함
+#   WIN_HEALTH_RESTART   Windows 쪽 확인이 처음 실패하면 다시 켤 compose 서비스 이름(1회). 비면 안 함.
+#                        여러 개면 WIN_HEALTH_URLS와 같은 순서(안 할 자리는 -). WSL 안 확인이 실패했으면 다시 켜지 않는다
+#   WIN_HEALTH_HOST_ENV  APP_DIR/.env의 이 키(주소 값)의 호스트로도 Windows 쪽 확인을 한다(둘 중 하나만 응답하면 OK).
+#                        써봄: TRIAL_AGENT_API_BASE(연결기가 실제로 쓰는 주소). 그 호스트는 로그에 찍지 않는다
 #   HEALTH_TIMEOUT_SEC   주소마다 기다릴 최대 초. 기본 90
 #   AGENT_PATHS_REGEX    바뀐 파일이 이 정규식에 맞으면 연결기를 다시 켬. 비면 안 함
 #   AGENT_TASK           Windows 작업 스케줄러 작업 이름 (예: import-auto 연결기)
-#   AGENT_CMDLINE        연결기 python 프로세스 명령줄에 들어 있는 글자(이것만 끔) (예: scripts\agent.py serve)
+#   AGENT_CMDLINE        연결기 python 프로세스 명령줄에 들어 있는 글자(이것만 끔) (예: scripts\agent.py serve).
+#                        AGENT_PIDFILE이 없을 때(옛 방법)만 꼭 필요
 #   AGENT_PIDFILE        연결기가 시작할 때 자기 PID를 적는 Windows 경로(%변수% 가능). 있으면 PowerShell·wmic 없이
 #                        그 PID만 끄고, 새 PID가 적히고 살아 있으면 '다시 켬'. 비거나 파일이 없으면 명령줄로 찾는 옛 방법
 #                        (예: %LOCALAPPDATA%\import-auto\agent.pid. 2026-12-02: 노트북에서 PowerShell·wmic이 안 돼 확인 실패)
+#   AGENT_RESTART        pid(기본, 루다): PID 파일의 python만 끄고 반복 창이 다시 켜길 기다림. 없으면 작업 켜기
+#                        task(써봄): 작업이 실행기(PowerShell)를 계속 붙들고 있는 앱. 작업 끝내기 → 그래도 남은 PID 끄기
+#                        → 작업 켜기 → PID 파일에 새 PID가 적히고 살아 있으면 '다시 켬'. AGENT_PIDFILE 필수
+#   AGENT_RESPAWN_WAIT_SEC  pid 방식에서 반복 창이 다시 켜길 기다릴 초. 기본 50
+#   AGENT_START_WAIT_SEC    작업을 켠 뒤 새 PID를 기다릴 초. 기본 60
+#   AGENT_POLL_SEC          새 PID를 보는 간격(초). 기본 5
 #   DEPLOY_FLAG          배포 중 표시 파일. 기본 /mnt/c/ProgramData/infra-deploy/deploying (빈 값이면 안 만듦)
 #   DEPLOY_FLAG_TOUCH_SEC 표시 파일 시각을 새로 고치는 간격(초). 기본 60
 #
@@ -75,6 +92,10 @@ DEPLOY_REF=${DEPLOY_REF:-}
 DEPLOY_GIT=${DEPLOY_GIT:-git}
 SETUP_CMD=${SETUP_CMD:-}
 SETUP_SKIP_REGEX=${SETUP_SKIP_REGEX:-}
+SETUP_PATHS_REGEX=${SETUP_PATHS_REGEX:-}
+PRE_CMD=${PRE_CMD:-}
+PRE_PATHS_REGEX=${PRE_PATHS_REGEX:-}
+NO_PRE=${NO_PRE:-0}
 FORCE=${FORCE:-0}
 BUSY_CMD=${BUSY_CMD:-}
 BUSY_APP=${BUSY_APP:-}
@@ -87,11 +108,16 @@ NO_WAIT=${NO_WAIT:-0}
 HEALTH_URLS=${HEALTH_URLS:-}
 WIN_HEALTH_URLS=${WIN_HEALTH_URLS:-}
 WIN_HEALTH_RESTART=${WIN_HEALTH_RESTART:-}
+WIN_HEALTH_HOST_ENV=${WIN_HEALTH_HOST_ENV:-}
 HEALTH_TIMEOUT_SEC=${HEALTH_TIMEOUT_SEC:-90}
 AGENT_PATHS_REGEX=${AGENT_PATHS_REGEX:-}
 AGENT_TASK=${AGENT_TASK:-}
 AGENT_CMDLINE=${AGENT_CMDLINE:-}
 AGENT_PIDFILE=${AGENT_PIDFILE:-}
+AGENT_RESTART=${AGENT_RESTART:-pid}
+AGENT_RESPAWN_WAIT_SEC=${AGENT_RESPAWN_WAIT_SEC:-50}
+AGENT_START_WAIT_SEC=${AGENT_START_WAIT_SEC:-60}
+AGENT_POLL_SEC=${AGENT_POLL_SEC:-5}
 DRY_RUN=${DRY_RUN:-0}
 
 missing=""
@@ -99,19 +125,26 @@ for k in APP_NAME APP_DIR SETUP_CMD HEALTH_URLS; do
   eval "v=\${$k}"
   [ -n "$v" ] || missing="$missing $k"
 done
-if [ -n "$AGENT_PATHS_REGEX" ] && { [ -z "$AGENT_TASK" ] || [ -z "$AGENT_CMDLINE" ]; }; then
-  missing="$missing AGENT_TASK/AGENT_CMDLINE"
+if [ -n "$AGENT_PATHS_REGEX" ]; then
+  [ -n "$AGENT_TASK" ] || missing="$missing AGENT_TASK"
+  # 명령줄로 찾는 옛 방법은 AGENT_CMDLINE이, 작업 방식(task)은 새 PID를 확인할 AGENT_PIDFILE이 있어야 한다
+  [ -n "$AGENT_CMDLINE" ] || [ -n "$AGENT_PIDFILE" ] || missing="$missing AGENT_CMDLINE(또는 AGENT_PIDFILE)"
+  [ "$AGENT_RESTART" != task ] || [ -n "$AGENT_PIDFILE" ] || missing="$missing AGENT_PIDFILE(AGENT_RESTART=task)"
 fi
 [ -z "$missing" ] || { echo "설정이 비었어요:$missing" >&2; exit 2; }
+case "$AGENT_RESTART" in pid|task) ;; *) echo "AGENT_RESTART는 pid 또는 task: $AGENT_RESTART" >&2; exit 2 ;; esac
+case "$WIN_HEALTH_HOST_ENV" in *[!A-Za-z0-9_]*) echo "WIN_HEALTH_HOST_ENV는 .env 키 이름만: $WIN_HEALTH_HOST_ENV" >&2; exit 2 ;; esac
 [ -d "$APP_DIR" ] || { echo "APP_DIR 폴더가 없어요: $APP_DIR" >&2; exit 2; }
 # 진행 중 작업 수: watchdog과 같은 busy-count.sh(출력 "루다 써봄")에서 이 앱 칸만 쓴다
-if [ -z "$BUSY_CMD" ] && [ -n "$BUSY_APP" ]; then
+BUSY_FALLBACK=""
+if [ -n "$BUSY_APP" ]; then
   [ -f "$BUSY_COUNT_SH" ] || { echo "busy-count.sh가 없어요: $BUSY_COUNT_SH" >&2; exit 2; }
   case "$BUSY_APP" in
-    ruda)    BUSY_CMD="sh '$BUSY_COUNT_SH' '$APP_DIR' /nonexistent | cut -d' ' -f1" ;;
-    sseobom) BUSY_CMD="sh '$BUSY_COUNT_SH' /nonexistent '$APP_DIR' | cut -d' ' -f2" ;;
+    ruda)    busy_app_cmd="sh '$BUSY_COUNT_SH' '$APP_DIR' /nonexistent | cut -d' ' -f1" ;;
+    sseobom) busy_app_cmd="sh '$BUSY_COUNT_SH' /nonexistent '$APP_DIR' | cut -d' ' -f2" ;;
     *) echo "BUSY_APP은 ruda 또는 sseobom: $BUSY_APP" >&2; exit 2 ;;
   esac
+  if [ -z "$BUSY_CMD" ]; then BUSY_CMD=$busy_app_cmd; else BUSY_FALLBACK=$busy_app_cmd; fi
 fi
 
 # ---------- 도우미 ----------
@@ -185,7 +218,9 @@ if [ -n "$dirty" ]; then
   fail "서버 저장소에 커밋 안 된 변경이 있어요. 서버에서는 고치지 않아요(개발 PC에서 고쳐 push). 위 파일을 확인해 주세요."
 fi
 
-g fetch -q origin "$DEPLOY_BRANCH"
+# 네트워크가 30초 넘게 멈추면 git이 스스로 그만둔다(말없이 멈춰 있지 않게)
+g -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q origin "$DEPLOY_BRANCH" \
+  || fail "git fetch에 실패했어요(네트워크·저장소 권한 확인)"
 old=$(g rev-parse HEAD)
 if [ -n "$DEPLOY_REF" ]; then
   new=$(g rev-parse --verify -q "$DEPLOY_REF^{commit}") || fail "받을 커밋을 못 찾았어요: $DEPLOY_REF"
@@ -212,27 +247,46 @@ fi
 
 # ---------- 2. 바뀐 파일 ----------
 changed=""
+do_pre=0
 if [ "$same" = 0 ]; then
   changed=$(g diff --name-only "$old" "$new")
   say "바뀐 파일 $(printf '%s\n' "$changed" | grep -c .)개"
   printf '%s\n' "$changed" | sed 's/^/   /' | head -40
-  if [ -n "$SETUP_SKIP_REGEX" ] && ! printf '%s\n' "$changed" | grep -Ev -- "$SETUP_SKIP_REGEX" | grep -q .; then
+  if [ "$FORCE" = 1 ]; then
+    :  # 수동 재배포: 바뀐 파일과 상관없이 빌드
+  elif [ -n "$SETUP_PATHS_REGEX" ]; then
+    if ! printf '%s\n' "$changed" | grep -Eq -- "$SETUP_PATHS_REGEX"; then
+      do_setup=0
+      say "앱 코드 변경 없음(SETUP_PATHS_REGEX에 맞는 파일 없음) → 빌드 건너뜀"
+    fi
+  elif [ -n "$SETUP_SKIP_REGEX" ] && ! printf '%s\n' "$changed" | grep -Ev -- "$SETUP_SKIP_REGEX" | grep -q .; then
     do_setup=0
     say "바뀐 파일이 모두 빌드와 무관(SETUP_SKIP_REGEX) → 빌드 건너뜀"
   fi
   if [ -n "$AGENT_PATHS_REGEX" ] && printf '%s\n' "$changed" | grep -Eq -- "$AGENT_PATHS_REGEX"; then
     do_agent=1
   fi
+  if [ -n "$PRE_CMD" ] && [ "$NO_PRE" != 1 ]; then
+    if [ -z "$PRE_PATHS_REGEX" ] || printf '%s\n' "$changed" | grep -Eq -- "$PRE_PATHS_REGEX"; then do_pre=1; fi
+  fi
 fi
 [ "$FORCE" = 1 ] && [ -n "$AGENT_PATHS_REGEX" ] && do_agent=1
 
 # ---------- 3. 진행 중 작업 기다리기 (받기 전에: 돌고 있는 코드를 바꾸지 않게) ----------
-if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ]; then
+# count_busy <명령>: 숫자만 든 첫 줄을 찍는다(못 읽으면 빈 값)
+count_busy() {
+  sh -c "$1" 2>/dev/null | tr -d '\r' | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -n 1 | tr -d '[:space:]' || true
+}
+if [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ "$do_pre" = 1 ]; then
   if [ -n "$BUSY_CMD" ] && [ "$NO_WAIT" != 1 ]; then
     start=$(date +%s)
     while :; do
       if is_dry; then say "(dry-run) 진행 중 작업 세기: $BUSY_CMD"; fi
-      busy=$(sh -c "$BUSY_CMD" 2>/dev/null | tr -d '\r' | grep -E '^[[:space:]]*[0-9]+[[:space:]]*$' | head -n 1 | tr -d '[:space:]' || true)
+      busy=$(count_busy "$BUSY_CMD")
+      if [ -z "$busy" ] && [ -n "$BUSY_FALLBACK" ]; then
+        say "앱의 진행 중 작업 명령이 숫자를 못 냄 → busy-count.sh로 다시 세요"
+        busy=$(count_busy "$BUSY_FALLBACK")
+      fi
       if [ -z "$busy" ]; then
         warn "진행 중 작업 수를 못 읽었어요(앱이 꺼져 있으면 돌고 있는 작업도 없음) → 그대로 진행"
         break
@@ -249,6 +303,19 @@ fi
 # ---------- 4. 받기 (여기부터 실제로 바꾼다 → 배포 중 표시) ----------
 if [ "$same" = 0 ] || [ "$do_setup" = 1 ] || [ "$do_agent" = 1 ] || [ -n "$WIN_HEALTH_RESTART" ]; then
   flag_on
+fi
+# 받기 전 준비(예: DB 변경이 들어올 때 덤프). 실패하면 아무것도 받지 않는다
+pre_result="안 함"
+if [ "$do_pre" = 1 ]; then
+  say "== 받기 전 준비: $PRE_CMD"
+  if is_dry; then say "(dry-run) sh -c \"$PRE_CMD\""; pre_result="dry-run"
+  else
+    DEPLOY_OLD=$old DEPLOY_NEW=$new sh -c "$PRE_CMD" \
+      || fail "받기 전 준비 명령이 실패했어요. 아무것도 받지 않았어요(위 출력 확인, 건너뛰려면 NO_PRE)."
+    pre_result="함"
+  fi
+elif [ -n "$PRE_CMD" ] && [ "$NO_PRE" = 1 ] && [ "$same" = 0 ]; then
+  say "받기 전 준비 건너뜀(NO_PRE)"
 fi
 if [ "$same" = 0 ]; then
   run g merge -q --ff-only "$new"
@@ -268,22 +335,38 @@ else
 fi
 
 # ---------- 6. health 확인 ----------
-# check_url <curl명령> <주소|글자>  → 0이면 OK
+# check_url <curl명령> <주소[,다른주소...]|글자>  → 0이면 OK. 주소가 여럿이면 하나만 응답해도 OK
 check_url() {
   _curl=$1; _spec=$2
-  _url=${_spec%%|*}; _want=""
-  [ "$_url" != "$_spec" ] && _want=${_spec#*|}
+  _urls=${_spec%%|*}; _want=""
+  [ "$_urls" != "$_spec" ] && _want=${_spec#*|}
   _end=$(( $(date +%s) + HEALTH_TIMEOUT_SEC ))
   while :; do
-    _body=$("$_curl" -s -m 5 -w '\n%{http_code}' "$_url" 2>/dev/null | tr -d '\r' || true)
-    _code=$(printf '%s\n' "$_body" | tail -n 1)
-    case "$_code" in
-      2??|3??)
-        if [ -z "$_want" ] || printf '%s' "$_body" | grep -qF -- "$_want"; then echo "$_code"; return 0; fi ;;
-    esac
+    _n=0
+    for _url in $(printf '%s' "$_urls" | tr ',' ' '); do
+      _n=$((_n + 1))
+      _body=$("$_curl" -s -m 5 -w '\n%{http_code}' "$_url" 2>/dev/null | tr -d '\r' || true)
+      _code=$(printf '%s\n' "$_body" | tail -n 1)
+      case "$_code" in
+        2??|3??)
+          if [ -z "$_want" ] || printf '%s' "$_body" | grep -qF -- "$_want"; then
+            if [ "$_n" = 1 ]; then echo "$_code"; else echo "$_code, ${_n}번째 주소"; fi
+            return 0
+          fi ;;
+      esac
+    done
     [ "$(date +%s)" -ge "$_end" ] && { echo "${_code:-응답없음}"; return 1; }
     sleep 3
   done
+}
+# nth_word <번호> <낱말...>: 낱말이 하나면 늘 그것, 여럿이면 번호째(없거나 - 이면 빈 값)
+nth_word() {
+  _i=$1; shift
+  if [ $# -eq 1 ]; then _w=$1
+  elif [ "$_i" -le $# ]; then eval "_w=\${$_i}"
+  else _w=""; fi
+  [ "$_w" = "-" ] && _w=""
+  printf '%s\n' "$_w"
 }
 
 health_bad=""
@@ -294,15 +377,38 @@ for spec in $HEALTH_URLS; do
   else say "실패 $spec ($code)"; health_bad="$health_bad $spec"; fi
 done
 
+inside_bad=$health_bad
+
 if [ -n "$WIN_HEALTH_URLS" ]; then
   say "== 확인(Windows 쪽, 연결기가 붙는 길)"
+  # 연결기가 실제로 쓰는 주소(.env)가 127.0.0.1이 아니면 그 호스트를 먼저 본다(값은 찍지 않는다)
+  win_alt_host=""
+  if [ -n "$WIN_HEALTH_HOST_ENV" ] && [ -f .env ]; then
+    win_alt_host=$(tr -d '\r' < .env \
+      | sed -n "s/^[[:space:]]*${WIN_HEALTH_HOST_ENV}[[:space:]]*=[[:space:]]*[\"']\{0,1\}https\{0,1\}:\/\/\([^\/:\"'[:space:]]*\).*/\1/p" \
+      | head -n 1)
+    case "$win_alt_host" in ''|127.0.0.1|localhost|*[!A-Za-z0-9.-]*) win_alt_host="" ;; esac
+    [ -n "$win_alt_host" ] && say "연결기 주소(.env $WIN_HEALTH_HOST_ENV)를 먼저 보고, 그다음 127.0.0.1"
+  fi
+  win_i=0
   for spec in $WIN_HEALTH_URLS; do
+    win_i=$((win_i + 1))
     if is_dry; then say "(dry-run) curl.exe $spec"; continue; fi
-    if code=$(check_url curl.exe "$spec"); then say "OK  $spec ($code)"; continue; fi
-    if [ -n "$WIN_HEALTH_RESTART" ]; then
-      say "Windows에서 응답 없음($code) → $WIN_HEALTH_RESTART 재시작(virtioproxy 포트 다시 잡기)"
-      docker compose restart "$WIN_HEALTH_RESTART" >/dev/null 2>&1 || true
-      if code=$(check_url curl.exe "$spec"); then say "OK  $spec ($code, 재시작 뒤)"; continue; fi
+    full=$spec
+    if [ -n "$win_alt_host" ]; then
+      case "$spec" in *://127.0.0.1[:/]*)
+        full="$(printf '%s' "${spec%%|*}" | sed "s#://127\.0\.0\.1#://$win_alt_host#"),$spec" ;;
+      esac
+    fi
+    if code=$(check_url curl.exe "$full"); then say "OK  $spec ($code)"; continue; fi
+    # shellcheck disable=SC2086 # 서비스 이름 목록을 낱말로 나눠 넘긴다
+    svc=$(nth_word "$win_i" $WIN_HEALTH_RESTART)
+    if [ -n "$svc" ] && [ -n "$inside_bad" ]; then
+      say "Windows에서 응답 없음($code). WSL 안 확인도 실패라 $svc 를 다시 켜지 않아요(컨테이너 쪽 문제)"
+    elif [ -n "$svc" ]; then
+      say "Windows에서 응답 없음($code) → $svc 재시작(virtioproxy 포트 다시 잡기)"
+      docker compose restart "$svc" >/dev/null 2>&1 || true
+      if code=$(check_url curl.exe "$full"); then say "OK  $spec ($code, 재시작 뒤)"; continue; fi
     fi
     say "실패 $spec ($code)"; health_bad="$health_bad win:$spec"
   done
@@ -346,13 +452,26 @@ pid_alive() {
   (cd /mnt/c 2>/dev/null; timeout 20 tasklist.exe /FI "PID eq $1" /NH /FO CSV 2>/dev/null) | tr -d '\r' | grep -qi '^"py'
 }
 
+# new_pid_seen <초>: PID 파일에 옛 것과 다른 PID가 적히고 그 프로세스가 살아 있을 때까지 기다린다
+new_pid_seen() {
+  _left=$1
+  while [ "$_left" -gt 0 ]; do
+    sleep "$AGENT_POLL_SEC"; _left=$((_left - AGENT_POLL_SEC))
+    new_pid=$(read_pid "$pidfile")
+    if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] && pid_alive "$new_pid"; then return 0; fi
+  done
+  return 1
+}
+kill_pid() { (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$1" /F) >/dev/null 2>&1; }
+
 agent_result="안 함"
+pidfile=""; old_pid=""; new_pid=""
 if [ "$do_agent" = 1 ]; then
   say "== 연결기 다시 켜기: $AGENT_TASK"
   if is_dry; then
     say "(dry-run) schtasks.exe /End /TN \"$AGENT_TASK\""
     [ -n "$AGENT_PIDFILE" ] && say "(dry-run) PID 파일 $AGENT_PIDFILE 의 PID를 tasklist로 확인해 끄고, 새 PID가 적히길 기다림"
-    say "(dry-run) taskkill.exe /PID <명령줄에 '$AGENT_CMDLINE'가 든 python> /F"
+    [ -n "$AGENT_CMDLINE" ] && say "(dry-run) taskkill.exe /PID <명령줄에 '$AGENT_CMDLINE'가 든 python> /F"
     say "(dry-run) schtasks.exe /Run /TN \"$AGENT_TASK\""
     agent_result="dry-run"
   else
@@ -360,28 +479,50 @@ if [ "$do_agent" = 1 ]; then
     old_pid=$(read_pid "$pidfile")
     [ -n "$AGENT_PIDFILE" ] && say "PID 파일: ${pidfile:-경로를 못 풂($AGENT_PIDFILE)}, 지금 PID: ${old_pid:-없음}"
   fi
-  if ! is_dry && [ -n "$pidfile" ]; then
+  if ! is_dry && [ "$AGENT_RESTART" = task ] && [ -z "$pidfile" ]; then
+    agent_result="재시작 실패(PID 파일 경로를 못 풂: $AGENT_PIDFILE)"
+    say "연결기: $agent_result"
+  elif ! is_dry && [ "$AGENT_RESTART" = task ]; then
+    # 작업 방식(써봄, 2026-12-02). 작업이 실행기(PowerShell)를 계속 붙들고 있고(상태 '실행 중'), 실행기가 꺼지면
+    # Job Object로 묶인 연결기 python도 같이 꺼진다. 그래서 작업 끝내기 → 켜기가 실행기까지 새 코드로 바꾼다.
+    # 작업을 끝내도 python이 남았으면(묶기 실패) 줄 잠금 때문에 새 연결기가 못 뜨므로 PID 파일의 그 PID만 끈다.
+    # schtasks가 러너에서 안 되더라도 PID를 끄면 살아 있는 실행기가 연결기를 다시 켠다(그때는 경고만).
+    agent_result="재시작 실패(새 연결기 PID가 안 보임)"
+    if (cd /mnt/c 2>/dev/null; schtasks.exe /End /TN "$AGENT_TASK") >/dev/null 2>&1; then say "작업 끝냄(실행기와 묶인 연결기가 같이 꺼짐)"
+    else say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"; fi
+    if [ -n "$old_pid" ]; then
+      for _ in 1 2 3 4 5; do pid_alive "$old_pid" || break; sleep 2; done
+      if pid_alive "$old_pid"; then
+        if kill_pid "$old_pid"; then say "작업을 끝내도 남아 있던 연결기 프로세스 끔: PID $old_pid"
+        else say "PID $old_pid 끄기 실패(이미 꺼졌을 수 있음)"; fi
+      fi
+    else
+      sleep 3
+    fi
+    run_ok=1
+    (cd /mnt/c 2>/dev/null; schtasks.exe /Run /TN "$AGENT_TASK") >/dev/null 2>&1 || run_ok=0
+    if new_pid_seen "$AGENT_START_WAIT_SEC"; then
+      agent_result="다시 켬"; say "새 연결기 PID $new_pid"
+      [ "$run_ok" = 1 ] || warn "작업 켜기(schtasks)는 실패했지만 살아 있던 실행기가 연결기를 다시 켰어요. 실행기 파일이 바뀌었다면 옛 실행기로 돌아요(작업 '$AGENT_TASK' 확인)."
+    elif [ "$run_ok" = 0 ]; then
+      agent_result="작업 실행 실패(작업 이름·사용 안 함 확인: $AGENT_TASK)"
+    fi
+    say "연결기: $agent_result"
+    [ "$agent_result" = "다시 켬" ] || warn "연결기를 다시 켜지 못했어요. 노트북에서 작업 스케줄러 '$AGENT_TASK'를 확인해 주세요(꺼져 있거나 옛 코드로 돌 수 있음)."
+  elif ! is_dry && [ -n "$pidfile" ]; then
     # PID 파일 방식(2026-12-02). 루다 작업은 `start`로 cmd 반복 창만 띄우고 끝나서 작업 끄기·켜기가 소용없다
     # (켜기는 반복 창을 하나 더 만든다). 그래서 python만 끄고, 반복이 30초 뒤 다시 켠 새 PID를 확인한다.
     # 반복이 없으면(새 PID가 안 적힘) 그때만 작업을 켠다. 연결기끼리 겹치면 늦게 켠 쪽만 남는다(agent.py 끝 코드 3).
-    new_pid_seen() {
-      for _ in $(seq 1 "$1"); do
-        sleep 5
-        new_pid=$(read_pid "$pidfile")
-        if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] && pid_alive "$new_pid"; then return 0; fi
-      done
-      return 1
-    }
     agent_result="재시작 실패(프로세스가 안 보임)"
     if [ -n "$old_pid" ] && pid_alive "$old_pid"; then
-      if (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$old_pid" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $old_pid"
+      if kill_pid "$old_pid"; then say "연결기 프로세스 끔: PID $old_pid"
       else say "PID $old_pid 끄기 실패(이미 꺼졌을 수 있음)"; fi
-      if new_pid_seen 10; then agent_result="다시 켬"; say "새 연결기 PID $new_pid(반복 창이 다시 켬)"; fi
+      if new_pid_seen "$AGENT_RESPAWN_WAIT_SEC"; then agent_result="다시 켬"; say "새 연결기 PID $new_pid(반복 창이 다시 켬)"; fi
     fi
     if [ "$agent_result" != "다시 켬" ]; then
       say "반복 창이 없어 작업을 켬: $AGENT_TASK"
       if schtasks.exe /Run /TN "$AGENT_TASK" >/dev/null 2>&1; then
-        if new_pid_seen 12; then agent_result="다시 켬"; say "새 연결기 PID $new_pid"; fi
+        if new_pid_seen "$AGENT_START_WAIT_SEC"; then agent_result="다시 켬"; say "새 연결기 PID $new_pid"; fi
       else
         agent_result="작업 실행 실패(작업 이름 확인: $AGENT_TASK)"
       fi
@@ -417,12 +558,14 @@ head_now=$(g rev-parse --short HEAD)
 echo
 say "== 요약 ($APP_NAME)"
 say "커밋: $(printf %.7s "$old") → $head_now$([ "$same" = 1 ] && echo ' (변경 없음)')"
+[ -n "$PRE_CMD" ] && say "받기 전 준비: $pre_result"
 say "빌드·실행: $([ "$do_setup" = 1 ] && echo 함 || echo 건너뜀)"
 say "연결기: $agent_result"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
     echo "### $APP_NAME 배포"
     echo "- 커밋: \`$(printf %.7s "$old")\` → \`$head_now\`"
+    [ -n "$PRE_CMD" ] && echo "- 받기 전 준비: $pre_result"
     echo "- 빌드·실행: $([ "$do_setup" = 1 ] && echo 함 || echo 건너뜀)"
     echo "- health: $([ -z "$health_bad" ] && echo OK || echo "실패:$health_bad")"
     echo "- 연결기: $agent_result"

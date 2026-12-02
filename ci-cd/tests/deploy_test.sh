@@ -48,6 +48,7 @@ base_env() {
   # 배포 중 표시는 시험 폴더에(이 PC의 C:\ProgramData를 건드리지 않게)
   export DEPLOY_FLAG="$T/flagdir/deploying" DEPLOY_FLAG_TOUCH_SEC=1
   unset DEPLOY_REF BUSY_CMD BUSY_APP BUSY_COUNT_SH FORCE NO_WAIT DRY_RUN WIN_HEALTH_URLS WIN_HEALTH_RESTART WAIT_MAX_MIN WAIT_INTERVAL_SEC GITHUB_STEP_SUMMARY
+  unset SETUP_PATHS_REGEX PRE_CMD PRE_PATHS_REGEX NO_PRE WIN_HEALTH_HOST_ENV AGENT_PIDFILE AGENT_RESTART AGENT_RESPAWN_WAIT_SEC AGENT_START_WAIT_SEC AGENT_POLL_SEC
 }
 head_prod() { git -C "$T/prod" rev-parse HEAD; }
 runs() { [ -f "$T/setup.log" ] && grep -c . "$T/setup.log" || echo 0; }
@@ -250,6 +251,185 @@ base_env; : > "$T/win.log"; : > "$T/respawn"; echo 444 > "$T/runpid"; rm -f "$T/
 c23=$(commit scripts/agent.py 'agent v23')
 PATH="$FB:$PATH" AGENT_PIDFILE="$T/win/agent.pid" DEPLOY_REF=$c23 sh "$DEPLOY" > "$T/out23" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '새 연결기 PID 444' "$T/out23" && ! grep -q taskkill "$T/win.log" && ok "작업 켜서 PID 444 확인" || { bad "rc=$rc"; cat "$T/out23"; cat "$T/win.log"; }
+
+# ===================== 써봄(blog-auto) 경우 =====================
+
+echo "24. SETUP_PATHS_REGEX(써봄): 앱 코드가 바뀔 때만 빌드, FORCE면 무관해도 빌드"
+base_env; unset SETUP_SKIP_REGEX; export SETUP_PATHS_REGEX='^(backend/|frontend/|docker-compose[^/]*\.yml$|\.dockerignore$)'
+c24=$(commit scripts/server/note.txt x); n0=$(runs)
+DEPLOY_REF=$c24 sh "$DEPLOY" > "$T/out24" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c24" ] && [ "$(runs)" = "$n0" ] && grep -q '앱 코드 변경 없음' "$T/out24" && ok "앱 코드 아님 → 받기만, 빌드 건너뜀" || { bad "rc=$rc"; cat "$T/out24"; }
+c24b=$(commit docker-compose.server.yml 'services: {}')
+DEPLOY_REF=$c24b sh "$DEPLOY" > "$T/out24b" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && ok "compose 파일 변경 → 빌드" || { bad "rc=$rc runs=$(runs)"; cat "$T/out24b"; }
+c24c=$(commit docs/x.md y)
+FORCE=1 DRY_RUN=1 DEPLOY_REF=$c24c sh "$DEPLOY" > "$T/out24c" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '(dry-run) sh -c' "$T/out24c" && ok "FORCE면 무관한 변경이어도 빌드" || { bad "rc=$rc"; cat "$T/out24c"; }
+git -C "$T/prod" merge -q --ff-only "$c24c"
+
+echo "25. PRE_CMD(써봄 DB 덤프 자리): 맞는 파일이 바뀔 때만, 받기 전에, 실패하면 안 받음"
+base_env; export PRE_PATHS_REGEX='^backend/alembic/versions/'
+export PRE_CMD="echo \"\$(git rev-parse HEAD) \$DEPLOY_NEW\" >> $T/pre.log; [ ! -f $T/pre_fail ]"
+rm -f "$T/pre.log" "$T/pre_fail"
+c25=$(commit backend/app.py v25)
+DEPLOY_REF=$c25 sh "$DEPLOY" > "$T/out25" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ ! -f "$T/pre.log" ] && ok "DB 변경 없음 → 준비 명령 안 돎" || { bad "rc=$rc"; cat "$T/out25"; }
+before=$(head_prod); c25b=$(commit backend/alembic/versions/0001_x.py m1)
+DEPLOY_REF=$c25b sh "$DEPLOY" > "$T/out25b" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$T/pre.log")" = "$before $c25b" ] && [ "$(head_prod)" = "$c25b" ] && grep -q '받기 전 준비: 함' "$T/out25b" \
+  && ok "받기 전에(HEAD 옛 것) DEPLOY_NEW를 받아 돎" || { bad "rc=$rc"; cat "$T/out25b" "$T/pre.log"; }
+before=$(head_prod); n0=$(runs); c25c=$(commit backend/alembic/versions/0002_x.py m2); touch "$T/pre_fail"
+DEPLOY_REF=$c25c sh "$DEPLOY" > "$T/out25c" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && [ "$(runs)" = "$n0" ] && [ ! -e "$DEPLOY_FLAG" ] && grep -q '아무것도 받지 않았어요' "$T/out25c" \
+  && ok "준비 실패 → 안 받음, 빌드 안 함, 표시 지움" || { bad "rc=$rc"; cat "$T/out25c"; }
+: > "$T/pre.log"
+NO_PRE=1 DEPLOY_REF=$c25c sh "$DEPLOY" > "$T/out25d" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ ! -s "$T/pre.log" ] && [ "$(head_prod)" = "$c25c" ] && ok "NO_PRE → 준비 건너뛰고 받음" || { bad "rc=$rc"; cat "$T/out25d"; }
+
+echo "26. BUSY_CMD가 숫자를 못 내면(옛 버전) BUSY_APP(busy-count.sh)으로 다시 셈"
+base_env; c26=$(commit backend/app.py v26); before=$(head_prod)
+BUSY_CMD='echo "No module named app.ops" >&2; exit 1' BUSY_APP=sseobom BUSY_COUNT_SH="$T/fake-busy.sh" WAIT_MAX_MIN=0 DEPLOY_REF=$c26 sh "$DEPLOY" > "$T/out26" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q '진행 중 작업 5개' "$T/out26" && [ "$(head_prod)" = "$before" ] && ok "busy-count.sh 써봄 칸(5)으로 기다림" || { bad "rc=$rc"; cat "$T/out26"; }
+BUSY_CMD='echo 0' BUSY_APP=sseobom BUSY_COUNT_SH="$T/fake-busy.sh" DEPLOY_REF=$c26 sh "$DEPLOY" > "$T/out26b" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '진행 중 작업 없음' "$T/out26b" && ok "BUSY_CMD가 숫자를 내면 그것을 씀(0)" || { bad "rc=$rc"; cat "$T/out26b"; }
+
+echo "27. Windows 쪽 확인: .env의 연결기 주소 먼저(값은 안 찍음), 서비스별 재시작, WSL 안이 실패면 재시작 안 함"
+FW="$T/fakewin"; mkdir -p "$FW"
+# curl.exe: 10.9.8.7(연결기 주소)은 alt_ok가 있을 때만, 127.0.0.1은 win127_ok가 있을 때만 응답
+cat > "$FW/curl.exe" <<EOS
+#!/bin/sh
+n=\$#; i=0; url=""
+for a; do i=\$((i + 1)); if [ \$i -eq \$n ]; then url=\$a; fi; done
+echo "\$url" >> "$T/curlexe.log"
+case "\$url" in
+  *10.9.8.7*) [ -f "$T/alt_ok" ] || exit 7; url=\$(printf '%s' "\$url" | sed 's/10\.9\.8\.7/127.0.0.1/') ;;
+  *) [ -f "$T/win127_ok" ] || exit 7 ;;
+esac
+i=0; for a; do i=\$((i + 1)); if [ \$i -eq \$n ]; then set -- "\$@" "\$url"; else set -- "\$@" "\$a"; fi; done; shift \$n
+exec curl "\$@"
+EOS
+printf '#!/bin/sh\necho "docker $*" >> "%s/docker.log"\n' "$T" > "$FW/docker"
+chmod +x "$FW"/*
+base_env; export HEALTH_TIMEOUT_SEC=1
+export WIN_HEALTH_URLS="http://127.0.0.1:$PORT/api/health|true http://127.0.0.1:$PORT/login" WIN_HEALTH_RESTART="svc1 svc2" WIN_HEALTH_HOST_ENV=TRIAL_AGENT_API_BASE
+printf 'OTHER=1\r\nTRIAL_AGENT_API_BASE="http://10.9.8.7:8000"\r\nTRIAL_AGENT_TOKEN=secret-token\r\n' > "$T/prod/.env"
+touch "$T/alt_ok"; rm -f "$T/win127_ok"; : > "$T/curlexe.log"; : > "$T/docker.log"
+PATH="$FW:$PATH" sh "$DEPLOY" > "$T/out27" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q '10.9.8.7' "$T/curlexe.log" && ! grep -q '10\.9\.8\.7\|secret-token' "$T/out27" && ! grep -q restart "$T/docker.log"; then
+  ok "연결기 주소로 OK(127.0.0.1은 거부), 주소·토큰은 로그에 없음, 재시작 안 함"
+else bad "rc=$rc"; cat "$T/out27" "$T/curlexe.log"; fi
+rm -f "$T/alt_ok"; touch "$T/win127_ok"
+PATH="$FW:$PATH" sh "$DEPLOY" > "$T/out27b" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '2번째 주소' "$T/out27b" && ok "연결기 주소는 안 되고 127.0.0.1만 돼도 OK" || { bad "rc=$rc"; cat "$T/out27b"; }
+rm -f "$T/win127_ok"; : > "$T/docker.log"
+PATH="$FW:$PATH" sh "$DEPLOY" > "$T/out27c" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q 'compose restart svc1' "$T/docker.log" && grep -q 'compose restart svc2' "$T/docker.log" && grep -q 'health 확인 실패' "$T/out27c" \
+  && ok "둘 다 안 됨 → 주소 순서대로 svc1·svc2 재시작 뒤에도 안 되면 실패" || { bad "rc=$rc"; cat "$T/out27c" "$T/docker.log"; }
+: > "$T/docker.log"
+HEALTH_URLS="http://127.0.0.1:$PORT/api/health|nope" PATH="$FW:$PATH" sh "$DEPLOY" > "$T/out27d" 2>&1; rc=$?
+[ $rc -ne 0 ] && ! grep -q restart "$T/docker.log" && grep -q '다시 켜지 않아요' "$T/out27d" && ok "WSL 안 확인도 실패 → 재시작 안 함" || { bad "rc=$rc"; cat "$T/out27d" "$T/docker.log"; }
+rm -f "$T/prod/.env"
+
+# 작업 방식(써봄) 가짜 Windows: schtasks /End가 end_kills면 연결기를 끄고, /Run은 runpid로 새 연결기를 띄운다.
+# schtasks_broken이면 schtasks가 전부 실패한다(러너에서 schtasks가 안 되는 경우)
+FB2="$T/fakebin2"; mkdir -p "$FB2"; cp "$FB"/* "$FB2/"
+cat > "$FB2/schtasks.exe" <<EOS
+#!/bin/sh
+echo "schtasks \$*" >> "$T/win.log"
+[ -f "$T/schtasks_broken" ] && exit 1
+if [ "\$1" = /End ] && [ -f "$T/end_kills" ]; then : > "$T/alive"; fi
+if [ "\$1" = /Run ] && [ -s "$T/runpid" ]; then cat "$T/runpid" > "$T/win/agent.pid"; cat "$T/runpid" >> "$T/alive"; fi
+exit 0
+EOS
+chmod +x "$FB2"/*
+task_env() {
+  base_env; export AGENT_PATHS_REGEX='^scripts/[^/]+\.(py|ps1)$' AGENT_TASK='fake 체험단 연결기' AGENT_RESTART=task
+  unset AGENT_CMDLINE; export AGENT_PIDFILE="$T/win/agent.pid" AGENT_POLL_SEC=1 AGENT_START_WAIT_SEC=4
+  : > "$T/win.log"; : > "$T/respawn"; : > "$T/runpid"; rm -f "$T/end_kills" "$T/schtasks_broken"
+}
+
+echo "28. 작업 방식(써봄): 작업 끝내기(실행기와 묶인 연결기 같이 꺼짐) → 켜기 → 새 PID 확인, taskkill·PowerShell·wmic 안 씀"
+task_env; echo 501 > "$T/win/agent.pid"; echo 501 > "$T/alive"; touch "$T/end_kills"; echo 502 > "$T/runpid"
+c28=$(commit scripts/run_trial_agent.ps1 'launcher v28')
+PATH="$FB2:$PATH" DEPLOY_REF=$c28 sh "$DEPLOY" > "$T/out28" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q '새 연결기 PID 502' "$T/out28" && grep -q 'schtasks /End /TN fake 체험단 연결기' "$T/win.log" && grep -q 'schtasks /Run' "$T/win.log" \
+   && ! grep -q 'taskkill\|powershell\|wmic' "$T/win.log" && grep -q '경고 0개' "$T/out28"; then
+  ok ".ps1 변경 → 끝내기·켜기, 새 PID 502"
+else bad "rc=$rc"; cat "$T/out28" "$T/win.log"; fi
+
+echo "29. 작업을 끝내도 연결기가 남음(묶기 실패) → PID 파일의 그 PID만 끄고 켜기"
+task_env; echo 511 > "$T/win/agent.pid"; printf '511\n999\n' > "$T/alive"; echo 512 > "$T/runpid"
+c29=$(commit scripts/trial_agent.py 'agent v29')
+PATH="$FB2:$PATH" DEPLOY_REF=$c29 sh "$DEPLOY" > "$T/out29" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q 'taskkill /PID 511 /F' "$T/win.log" && [ "$(grep -c taskkill "$T/win.log")" = 1 ] && grep -qx 999 "$T/alive" && grep -q '새 연결기 PID 512' "$T/out29"; then
+  ok "남은 PID 511만 끔(다른 python 999는 그대로), 새 PID 512"
+else bad "rc=$rc"; cat "$T/out29" "$T/win.log"; fi
+
+echo "30. 러너에서 schtasks가 안 됨 → PID만 끄면 살아 있는 실행기가 다시 켬(경고)"
+task_env; echo 521 > "$T/win/agent.pid"; echo 521 > "$T/alive"; touch "$T/schtasks_broken"; echo 522 > "$T/respawn"
+c30=$(commit scripts/trial_agent.py 'agent v30')
+PATH="$FB2:$PATH" DEPLOY_REF=$c30 sh "$DEPLOY" > "$T/out30" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '새 연결기 PID 522' "$T/out30" && grep -q '::warning::작업 켜기(schtasks)는 실패' "$T/out30" \
+  && ok "PID 521 끔 → 실행기가 522로 다시 켬, 경고 남김" || { bad "rc=$rc"; cat "$T/out30" "$T/win.log"; }
+
+echo "31. 작업 방식: 새 연결기가 안 뜸 → 실패 / PID 파일이 없던 첫 배포 → 끝내기·켜기로 새 PID"
+task_env; echo 531 > "$T/win/agent.pid"; echo 531 > "$T/alive"; touch "$T/end_kills"
+c31=$(commit scripts/trial_agent.py 'agent v31')
+PATH="$FB2:$PATH" DEPLOY_REF=$c31 sh "$DEPLOY" > "$T/out31" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q '::error::배포는 됐지만 연결기 재시작 실패' "$T/out31" && [ "$(head_prod)" = "$c31" ] && ok "새 PID 없음 → 실패로 알림(서버 배포는 됨)" || { bad "rc=$rc"; cat "$T/out31"; }
+task_env; rm -f "$T/win/agent.pid"; : > "$T/alive"; touch "$T/end_kills"; echo 541 > "$T/runpid"
+c31b=$(commit scripts/trial_agent.py 'agent v31b')
+PATH="$FB2:$PATH" DEPLOY_REF=$c31b sh "$DEPLOY" > "$T/out31b" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '새 연결기 PID 541' "$T/out31b" && ! grep -q taskkill "$T/win.log" && ok "PID 파일 없음 → 끝내기·켜기 → PID 541" || { bad "rc=$rc"; cat "$T/out31b" "$T/win.log"; }
+task_env; unset AGENT_PIDFILE; sh "$DEPLOY" > "$T/out31c" 2>&1; rc=$?
+[ $rc -eq 2 ] && grep -q 'AGENT_PIDFILE' "$T/out31c" && ok "task 방식인데 AGENT_PIDFILE 없음 → exit 2" || { bad "rc=$rc"; cat "$T/out31c"; }
+
+echo "32. 써봄 틀(templates/blog-auto/deploy.yml)의 설정 그대로: DB 덤프 → 받기 → 빌드 → 확인 → 연결기"
+if python3 -c 'import yaml' 2>/dev/null; then
+  task_env; unset SETUP_SKIP_REGEX
+  # 틀의 env를 그대로 읽는다(${{ }}가 든 값은 GitHub이 채우는 것이라 뺀다)
+  python3 - "$HERE/templates/blog-auto/deploy.yml" > "$T/tpl.env" <<'PY'
+import shlex, sys, yaml
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+env = [s for s in doc["jobs"]["deploy"]["steps"] if "env" in s][0]["env"]
+for k, v in env.items():
+    if "${{" not in str(v):
+        print(f"export {k}={shlex.quote(str(v))}")
+PY
+  . "$T/tpl.env"
+  # 노트북 경로·주소만 시험용으로 바꾼다(명령·정규식·방식은 틀 그대로)
+  export APP_DIR="$T/prod" HEALTH_URLS="http://127.0.0.1:$PORT/api/health http://127.0.0.1:$PORT/login" HEALTH_TIMEOUT_SEC=3
+  export WIN_HEALTH_URLS="$HEALTH_URLS" AGENT_PIDFILE="$T/win/agent.pid" AGENT_START_WAIT_SEC=4 BUSY_COUNT_SH="$T/fake-busy.sh"
+  FT="$T/faketpl"; mkdir -p "$FT"; cp "$FB2"/* "$FW/curl.exe" "$FT/"
+  cat > "$FT/docker" <<EOS
+#!/bin/sh
+echo "docker \$*" >> "$T/docker.log"
+case "\$*" in
+  *"app.ops busy"*) echo 0 ;;
+  *pg_dump*) head -c 4096 /dev/zero ;;
+  *"up -d --build"*) echo "빌드 출력"; echo setup-ran >> "$T/setup.log" ;;
+esac
+EOS
+  chmod +x "$FT"/*
+  touch "$T/win127_ok"; : > "$T/docker.log"; rm -rf "$T/backups"; n0=$(runs)
+  echo 601 > "$T/win/agent.pid"; echo 601 > "$T/alive"; touch "$T/end_kills"; echo 602 > "$T/runpid"
+  (cd "$T/dev" && mkdir -p backend/alembic/versions && echo m > backend/alembic/versions/0034_x.py && echo a32 > scripts/trial_agent.py && git add -A && git commit -qm tpl && git push -q origin main)
+  c32=$(git -C "$T/dev" rev-parse HEAD)
+  PATH="$FT:$PATH" DEPLOY_REF=$c32 sh "$DEPLOY" > "$T/out32" 2>&1; rc=$?
+  dump=$(ls "$T/backups"/before-"$(printf %.7s "$c32")"-*.dump 2>/dev/null | head -n 1)
+  if [ $rc -eq 0 ] && [ -n "$dump" ] && [ "$(stat -c %s "$dump")" = 4096 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(head_prod)" = "$c32" ] \
+     && grep -q '== sseobom 배포 시작' "$T/out32" && grep -q '진행 중 작업 없음' "$T/out32" && grep -q '빌드 출력' "$T/out32" \
+     && grep -q 'schtasks /End /TN blog-auto 체험단 연결기' "$T/win.log" && grep -q '새 연결기 PID 602' "$T/out32" && grep -q '경고 0개' "$T/out32"; then
+    ok "틀 설정으로 덤프(4096바이트)·빌드·확인·연결기 재시작"
+  else bad "rc=$rc dump=$dump"; cat "$T/out32" "$T/docker.log" "$T/win.log"; fi
+  # 덤프가 너무 작으면(실패) 받지 않는다
+  sed -i 's/head -c 4096/head -c 10/' "$FT/docker"; before=$(head_prod)
+  (cd "$T/dev" && echo m2 > backend/alembic/versions/0035_x.py && git add -A && git commit -qm tpl2 && git push -q origin main); c32b=$(git -C "$T/dev" rev-parse HEAD)
+  PATH="$FT:$PATH" DEPLOY_REF=$c32b sh "$DEPLOY" > "$T/out32b" 2>&1; rc=$?
+  [ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && grep -q '아무것도 받지 않았어요' "$T/out32b" && ok "덤프가 1KB 미만 → 받지 않고 실패" || { bad "rc=$rc"; cat "$T/out32b"; }
+else
+  echo "  - python3 yaml이 없어 건너뜀"
+fi
 
 echo
 echo "결과: 통과 $PASS, 실패 $FAILN"
