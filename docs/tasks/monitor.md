@@ -15,7 +15,7 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 ## 할 일
 1. `monitor/docker-compose.yml`(OCI, arm64): Prometheus(보관 30일), Blackbox exporter, Grafana(관리자 비밀번호는 `.env`). 버전 고정, 메모리 한도, `restart: unless-stopped`. Grafana는 Tailscale 주소에만 열거나 `tailscale serve`로(공개 포트 없음).
 2. `monitor/prometheus.yml`: 노트북 windows_exporter(100.118.184.104:9182) 가져오기, Blackbox로 바깥 주소 확인(위 기대 상태코드).
-3. `laptop/`: windows_exporter 설치(winget 또는 MSI, textfile collector 켜기) 안내, **안쪽 확인**(1분마다 cmd로 `127.0.0.1:8100/api/health`, `127.0.0.1:8000/health` → textfile `.prom`: up 여부·응답 시간), 작업 스케줄러 등록 명령, 방화벽 규칙 명령.
+3. `laptop/`: windows_exporter 설치(winget 또는 MSI, textfile collector 켜기) 안내, **안쪽 확인**(1분마다 cmd로 `127.0.0.1:8100/api/health`, 써봄은 Tailscale 주소 `100.118.184.104:8000/health` 먼저 + `127.0.0.1:8000/health`(12-02 고침) → textfile `.prom`: up 여부·응답 시간), 작업 스케줄러 등록 명령, 방화벽 규칙 명령.
 4. **watchdog 하나로**: 써봄 watchdog 동작(WSL 굳음·8000 health 3분 실패 → `wsl --shutdown` 후 다시 켬, 연결기 꺼짐 → 켬, memory.log)에 루다(8100, "import-auto 연결기")를 더한 설계를 `laptop/watchdog`에 만든다. 진행 중 Aside 작업이 있으면 기다리는 규칙. 옮기는 순서(써봄 쪽 기존 작업 끄기)는 문서로만 — 써봄 저장소는 고치지 않는다.
 5. `monitor/grafana/`: 데이터소스·대시보드 프로비저닝(노트북 up, CPU·메모리·디스크, 안쪽 8100/8000, 바깥 주소, watchdog이 WSL을 살린 횟수).
 6. `monitor/SETUP.md`: OCI 서버에서 사용자가 붙여 넣을 순서(Docker 설치, Tailscale 설치·로그인, compose 올리기, 확인).
@@ -29,7 +29,10 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 6 `monitor/SETUP.md`
 - [x] 7 `laptop/oci-retry/`(12-02 메인이 만듦): OCI A1 2 OCPU/12GB 자리 잡기 재시도(API 키, WSL systemd 타이머 5분). 가짜 OCI 시험 9개 통과. 12-02 14:22 실제 노트북에 걸림(첫 시도 "자리 없음").
 - [x] 노트북 watchdog 실제 설치(2026-12-02, 사용자): 옛 "WSL 시작" 끔, 새 작업 셋 등록, 첫 결과 정상. 수집기(windows_exporter)는 OCI 뒤에.
-- [ ] 고칠 것: `install-tasks.cmd`가 `chcp 65001`을 하고 되돌리지 않아, 돌린 cmd 창의 Windows 메시지가 영어로 바뀐다(12-02 노트북에서 봄. 한글 `findstr`이 안 걸림).
+- [x] 고침(12-02): 써봄을 `127.0.0.1:8000`으로만 보던 것 → Tailscale 주소 먼저 + 127.0.0.1, 하나라도 200이면 정상(`config.cmd`의 `SSEOBOM_HEALTH`·`_HEALTH_ALT`·`_HEALTH_WSL`). Aside가 일하는 동안 루프백이 거부되는 이 노트북에서 멀쩡한 써봄 때문에 `wsl --shutdown`을 할 수 있었다. `inside.prom`에 주소별 `laptop_inside_path_up`·`laptop_inside_path_http_status` 추가(기존 `laptop_inside_up`은 라벨 그대로, 뜻만 "하나라도 200"), 대시보드 "안쪽 살아 있음"에 길별 줄.
+- [x] 고침(12-02): `busy-count.sh` 써봄은 `python -m app.ops busy`(backend, 안 되면 worker) 먼저, 숫자 줄이 없으면 SQL. SQL의 `trial_executions`는 `('starting','running')`(옛 `'applying'`은 없는 값). 출력 약속 그대로.
+- [x] 고침(12-02): `install-tasks.cmd`·`install-exporter.cmd`가 끝날 때(성공·실패 모두) 코드페이지를 되돌림. 스케줄러가 숨겨 돌리는 `watchdog.cmd`·`inside-check.cmd`는 그대로.
+- [ ] 위 세 가지는 이 PC 시험만 했다(가짜 `wsl`·가짜 docker·로컬 HTTP). 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝).
 - [ ] 넣을 것(사용자 바람, 승인 전): Aside 꺼짐 → 다시 켜기, 연결기 겹침 → 숫자 내기·정리. `docs/HANDOFF.md` 참고.
 - [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
 

@@ -9,7 +9,19 @@ rem 다시 실행해도 된다(/f로 덮어씀). 해제는 아래 "끄기".
 rem   끄기: schtasks /change /tn "infra watchdog" /disable   (다시 켜기: /enable)
 rem   지우기: schtasks /delete /tn "infra watchdog" /f  (나머지 둘도 같은 방법)
 setlocal EnableExtensions
+rem 한글(UTF-8)로 적힌 이 파일을 읽으려고 코드페이지를 65001로 바꾼다. 끝나면(성공·실패 모두) 원래대로 되돌린다.
+rem 안 되돌리면 이 cmd 창의 Windows 메시지가 영어로 바뀌고 한글 findstr이 안 걸린다(12-02 노트북에서 봄).
+set "OLDCP="
+for /f "tokens=2 delims=:" %%a in ('chcp') do set "OLDCP=%%a"
+if defined OLDCP set "OLDCP=%OLDCP: =%"
+if defined OLDCP set "OLDCP=%OLDCP:.=%"
 chcp 65001 >nul
+call :main
+set "RC=%errorlevel%"
+if defined OLDCP chcp %OLDCP% >nul
+exit /b %RC%
+
+:main
 set "HERE=%~dp0"
 set "HERE=%HERE:~0,-1%"
 if not "%HERE%"=="%HERE: =%" (

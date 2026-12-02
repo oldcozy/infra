@@ -5,7 +5,7 @@
 | 무엇 | 파일 | 언제 |
 |---|---|---|
 | windows_exporter(CPU·메모리·디스크 + textfile) | `install-exporter.cmd`가 설치 | 서비스, 늘 |
-| 안쪽 확인: Windows → `127.0.0.1:8100/api/health`(루다)·`127.0.0.1:8000/health`(써봄) | `inside-check.cmd` → `inside.prom` | 1분마다 |
+| 안쪽 확인: Windows → 루다 `127.0.0.1:8100/api/health`, 써봄 `100.118.184.104:8000/health`(Tailscale, 첫째)·`127.0.0.1:8000/health`(둘째) | `inside-check.cmd` → `inside.prom` | 1분마다 |
 | watchdog 하나: WSL 굳음·health 실패 → 다시 띄움/다시 켬 | `watchdog\watchdog.cmd` → `watchdog.prom` | 1분마다 |
 | 메모리 기록·연결기 켜 두기 | `watchdog\agents-memory.ps1` → `memory.log`, `agents.prom` | 5분마다 |
 
@@ -57,7 +57,7 @@ type C:\ProgramData\infra-metrics\agents.prom
 type "%LOCALAPPDATA%\infra-watchdog\memory.log"
 curl.exe -s http://127.0.0.1:9182/metrics | findstr "laptop_inside_up windows_textfile_mtime"
 ```
-`laptop_inside_up{...} 1`이 둘, `laptop_watchdog_wsl_ok 1`이면 된다. `watchdog.log`는 일이 있을 때만 줄이 생긴다(처음엔 없을 수 있음).
+`laptop_inside_up{...} 1`이 둘(앱마다 하나. 써봄은 두 주소 중 하나라도 200이면 1), `laptop_watchdog_wsl_ok 1`이면 된다. 주소별 결과는 `laptop_inside_path_up{app,path,target}`(path `main` = 첫째, `alt` = 둘째). 써봄 `alt`(127.0.0.1:8000)는 Aside가 일하는 동안 0일 수 있고, `main`이 1이면 정상이다. `watchdog.log`는 일이 있을 때만 줄이 생긴다(처음엔 없을 수 있음).
 
 창이 1분마다 번쩍이면(`conhost --headless`가 안 먹는 Windows): `schtasks /query /tn "infra watchdog" /v /fo list`로 동작을 보고 알려 주세요.
 

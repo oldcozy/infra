@@ -15,18 +15,28 @@ if not defined WSL_DISTRO set "WSL_DISTRO=Ubuntu"
 rem 시험할 때만 가짜로 바꾼다(빈칸 없는 경로)
 if not defined WSL_EXE set "WSL_EXE=wsl.exe"
 
-rem 루다(import-auto)
+rem health 주소는 "연결기가 실제로 쓰는 길"로 본다(Windows에서 curl.exe).
+rem   <앱>_HEALTH      첫째 주소
+rem   <앱>_HEALTH_ALT  둘째 주소(비면 첫째만 본다). 둘 중 하나라도 200이면 정상
+rem   <앱>_HEALTH_WSL  3분 실패했을 때 WSL 안에서 불러 볼 주소(WSL 안의 127.0.0.1 포트. Tailscale 주소는 WSL 안에서 닿는지 알 수 없다)
+
+rem 루다(import-auto): 연결기가 127.0.0.1:8100을 쓴다(12-01 장애가 이 길에서 났다). 둘째 주소 없음
 if not defined RUDA_HEALTH set "RUDA_HEALTH=http://127.0.0.1:8100/api/health"
+if not defined RUDA_HEALTH_WSL set "RUDA_HEALTH_WSL=http://127.0.0.1:8100/api/health"
 if not defined RUDA_DIR set "RUDA_DIR=/mnt/d/prod/ruda"
 if not defined RUDA_SERVICE set "RUDA_SERVICE=backend"
 
-rem 써봄(blog-auto)
-if not defined SSEOBOM_HEALTH set "SSEOBOM_HEALTH=http://127.0.0.1:8000/health"
+rem 써봄(blog-auto): 연결기가 이 PC의 Tailscale 주소를 쓴다(써봄 .env의 TRIAL_AGENT_API_BASE).
+rem   Aside가 일하는 동안 127.0.0.1:8000은 거부·끊김이 난 기록이 있다(11-19: 루프백 25번 중 0번, 같은 시각 Tailscale 주소는 25번 성공).
+rem   그래서 Tailscale 주소를 먼저, 127.0.0.1을 둘째로 본다. 노트북 Tailscale 주소가 바뀌면 여기를 고친다.
+if not defined SSEOBOM_HEALTH set "SSEOBOM_HEALTH=http://100.118.184.104:8000/health"
+if not defined SSEOBOM_HEALTH_ALT set "SSEOBOM_HEALTH_ALT=http://127.0.0.1:8000/health"
+if not defined SSEOBOM_HEALTH_WSL set "SSEOBOM_HEALTH_WSL=http://127.0.0.1:8000/health"
 if not defined SSEOBOM_DIR set "SSEOBOM_DIR=/mnt/d/prod/app"
 if not defined SSEOBOM_SERVICE set "SSEOBOM_SERVICE=backend"
 
 rem watchdog 기준(1분마다 돈다고 보고 '연속 실패 횟수 = 분')
-rem   RESTART_AFTER분 실패 → 그 앱 컨테이너 다시 띄움(WSL 안에서는 응답하면 Windows 중계 꼬임으로 보고 WSL 다시 켜기로)
+rem   RESTART_AFTER분 실패(주소가 둘이면 둘 다 실패) → 그 앱 컨테이너 다시 띄움(WSL 안에서는 응답하면 Windows 중계 꼬임으로 보고 WSL 다시 켜기로)
 rem   WSL_AFTER분 실패 → WSL 다시 켬. 진행 중 작업이 있으면 BUSY_MAX_WAIT분까지 기다림
 if not defined RESTART_AFTER set "RESTART_AFTER=3"
 if not defined WSL_AFTER set "WSL_AFTER=12"
