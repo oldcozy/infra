@@ -10,9 +10,9 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 노트북 러너: WSL `~/actions-runner/ruda`, systemd 서비스(enabled), 2026-12-01 등록. 설치하며 겪은 것은 `ci-cd/RUNNER.md`에 반영.
 - 이 저장소는 **비공개**(사용자는 공개라고 답했지만 실제는 비공개). 루다 저장소에 비밀값 `INFRA_READ_TOKEN`(infra 읽기 전용, 사용자가 만듦)을 넣어 받는다. 토큰 만료일은 사용자만 안다 → 만료되면 Deploy가 '공통 배포 스크립트 받기'에서 `Repository not found`로 실패한다.
 - 루다 GitHub 설정: 포크 PR은 모든 외부 기여자 승인 필요, 워크플로 권한 읽기 전용.
-- 배포 기록: #1 성공(워크플로만), #2~#4 '연결기 재시작 실패'(서버 배포는 됨, 아래), #5 성공(문서만).
+- 배포 기록: #1 성공(워크플로만), #2~#4 '연결기 재시작 실패'(서버 배포는 됨, 아래), #5 성공(문서만). #6 성공, #7 성공(`scripts/pdd_jobs.py`가 바뀌어 연결기 재시작까지 돎).
 
-### 연결기 재시작 — 고쳤지만 실제 노트북 확인은 아직
+### 연결기 재시작 — 고쳤고 실제 배포에서 확인됨(12-02 Deploy #7)
 - 실패 원인 셋(모두 Deploy 로그로 확인):
   1. 노트북에서 PowerShell·wmic으로 프로세스 목록을 못 읽음 → PID 파일 방식으로 바꿈.
   2. 러너에서 `%LOCALAPPDATA%`가 안 풀림 → 고정 경로 `C:\ProgramData\infra-deploy\ruda-agent.pid`(WSL `/mnt/c/ProgramData/infra-deploy/ruda-agent.pid`).
@@ -20,7 +20,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
      → 지금은 PID의 python만 끄고, 반복 창이 30초 뒤 다시 켠 새 PID를 확인. 반복 창이 없을 때만 작업 켜기(6eb35d0).
 - 루다 쪽 짝: `scripts/agent.py`가 시작할 때 PID를 쓰고, 파일의 PID가 바뀌면 물러남(끝 코드 3). `run_agent.cmd`는 끝 코드 3이면 반복을 끝냄.
 - 2026-12-02 사용자가 노트북을 재부팅해 겹친 옛 연결기를 정리함. PID 파일에 번호가 적힌 것 확인(17588).
-- **아직 안 본 것**: 새 재시작 방식의 실제 동작(가짜 Windows 명령 시험 21~23만 통과). 다음에 루다 `scripts/*.py`가 바뀌는 배포, 또는 Actions → Deploy → Run workflow(force)로 확인. 로그에 "새 연결기 PID N(반복 창이 다시 켬)"이 나오면 됨.
+- **실제 확인(12-02 Deploy #7, 13:42)**: 로그에 "연결기 프로세스 끔: PID 9480" → 36초 뒤 "새 연결기 PID 21588(반복 창이 다시 켬)" → "배포 끝 (경고 0개)". 새 방식이 실제 노트북에서 돈다. 반복 창이 없어서 작업을 켜는 갈래는 아직 실제로 못 봤다(시험 23만).
 - 시험: `wsl -d Ubuntu --cd /mnt/d/dev/infra --exec sh ci-cd/tests/deploy_test.sh` → 통과 38.
 
 ### 감시(monitor) — 만들어 두고 OCI 서버를 기다리는 중
@@ -45,7 +45,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 ## 다음 할 일
 1. OCI: 노트북 타이머가 5분마다 시도 중. 가끔 기록을 물어보고(위 명령), "만들어짐"이 나오면 `monitor/SETUP.md` 순서로(monitor 담당). E2.1.Micro로 먼저 시작하는 안은 사용자가 대기로 둠.
 2. watchdog: 설치 끝. 내일 기록 확인, 써봄 메인에 알리기, Aside 꺼짐·연결기 겹침 규칙(사용자와 정한 뒤 monitor 담당).
-3. 새 연결기 재시작 방식 실제 확인(위).
+3. (끝) 새 연결기 재시작 방식 실제 확인: Deploy #7에서 됨.
 4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.
 5. 알림 채널(나중).
 6. 행사 뒤 import-auto를 비공개로 돌리면 노트북 WSL git 인증(`DEPLOY_GIT: git.exe`) — `ci-cd/RUNNER.md` 9번.
