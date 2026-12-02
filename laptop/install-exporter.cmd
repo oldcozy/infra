@@ -6,7 +6,19 @@ rem   3) 방화벽: 9182는 Tailscale 대역 100.64.0.0/10에서만 들어오게
 rem 다시 실행해도 된다(같은 버전 재설치, 방화벽 규칙은 지우고 다시 만듦).
 rem 지우기: 설정 → 앱에서 windows_exporter 제거, netsh advfirewall firewall delete rule name="windows_exporter (Tailscale)"
 setlocal EnableExtensions
+rem 한글(UTF-8)로 적힌 이 파일을 읽으려고 코드페이지를 65001로 바꾼다. 끝나면(성공·실패 모두) 원래대로 되돌린다.
+rem 안 되돌리면 이 cmd 창의 Windows 메시지가 영어로 바뀌고 한글 findstr이 안 걸린다(12-02 노트북에서 봄).
+set "OLDCP="
+for /f "tokens=2 delims=:" %%a in ('chcp') do set "OLDCP=%%a"
+if defined OLDCP set "OLDCP=%OLDCP: =%"
+if defined OLDCP set "OLDCP=%OLDCP:.=%"
 chcp 65001 >nul
+call :main
+set "RC=%errorlevel%"
+if defined OLDCP chcp %OLDCP% >nul
+exit /b %RC%
+
+:main
 net session >nul 2>&1
 if errorlevel 1 (
     echo 관리자 권한 cmd에서 실행해 주세요. 시작 → cmd 오른쪽 클릭 → 관리자 권한으로 실행
