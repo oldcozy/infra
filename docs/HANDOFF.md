@@ -1,4 +1,52 @@
 # 인계
 
+infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(import-auto) 메인 세션이 대신 했다(사용자와 그 세션에서 얘기 중이었음).
+앞으로 infra 일(배포 스크립트·감시·노트북)은 이 저장소 메인 세션에서 하고, 앱 저장소에 넣을 파일은 각 앱 메인 세션에 전달한다.
+
+## 지금 상태 (2026-12-02)
+
+### 자동 배포(ci-cd) — 루다에서 돌고 있음
+- 루다(`oldcozy/import-auto`)에 push(main) → CI(GitHub 서버) → 통과하면 노트북 러너 `ruda-laptop`이 이 저장소 `ci-cd/deploy.sh`를 받아 배포.
+- 노트북 러너: WSL `~/actions-runner/ruda`, systemd 서비스(enabled), 2026-12-01 등록. 설치하며 겪은 것은 `ci-cd/RUNNER.md`에 반영.
+- 이 저장소는 **비공개**(사용자는 공개라고 답했지만 실제는 비공개). 루다 저장소에 비밀값 `INFRA_READ_TOKEN`(infra 읽기 전용, 사용자가 만듦)을 넣어 받는다. 토큰 만료일은 사용자만 안다 → 만료되면 Deploy가 '공통 배포 스크립트 받기'에서 `Repository not found`로 실패한다.
+- 루다 GitHub 설정: 포크 PR은 모든 외부 기여자 승인 필요, 워크플로 권한 읽기 전용.
+- 배포 기록: #1 성공(워크플로만), #2~#4 '연결기 재시작 실패'(서버 배포는 됨, 아래), #5 성공(문서만).
+
+### 연결기 재시작 — 고쳤지만 실제 노트북 확인은 아직
+- 실패 원인 셋(모두 Deploy 로그로 확인):
+  1. 노트북에서 PowerShell·wmic으로 프로세스 목록을 못 읽음 → PID 파일 방식으로 바꿈.
+  2. 러너에서 `%LOCALAPPDATA%`가 안 풀림 → 고정 경로 `C:\ProgramData\infra-deploy\ruda-agent.pid`(WSL `/mnt/c/ProgramData/infra-deploy/ruda-agent.pid`).
+  3. 루다 작업 "import-auto 연결기"는 `start`로 cmd 반복 창만 띄우고 끝남(상태 늘 '준비') → 작업 끄기는 소용없고 켜기는 창을 하나 더 만듦.
+     → 지금은 PID의 python만 끄고, 반복 창이 30초 뒤 다시 켠 새 PID를 확인. 반복 창이 없을 때만 작업 켜기(6eb35d0).
+- 루다 쪽 짝: `scripts/agent.py`가 시작할 때 PID를 쓰고, 파일의 PID가 바뀌면 물러남(끝 코드 3). `run_agent.cmd`는 끝 코드 3이면 반복을 끝냄.
+- 2026-12-02 사용자가 노트북을 재부팅해 겹친 옛 연결기를 정리함. PID 파일에 번호가 적힌 것 확인(17588).
+- **아직 안 본 것**: 새 재시작 방식의 실제 동작(가짜 Windows 명령 시험 21~23만 통과). 다음에 루다 `scripts/*.py`가 바뀌는 배포, 또는 Actions → Deploy → Run workflow(force)로 확인. 로그에 "새 연결기 PID N(반복 창이 다시 켬)"이 나오면 됨.
+- 시험: `wsl -d Ubuntu --cd /mnt/d/dev/infra --exec sh ci-cd/tests/deploy_test.sh` → 통과 38.
+
+### 감시(monitor) — 만들어 두고 OCI 서버를 기다리는 중
+- OCI 계정: 사용자 가입(2026-12-01), 홈 지역 **일본 도쿄**(못 바꿈, 가입 때 한국 지역이 목록에 없었음), 2단계 인증 앱 등록.
+- 무료 ARM(VM.Standard.A1.Flex)이 도쿄에서 계속 **Out of capacity**(12-01 여러 번, 12-02 아침 2번. 2 OCPU/12GB도 1 OCPU/6GB도). 아무것도 안 만들어짐.
+- 만들 때 설정: 이름 `infra-monitor`, Canonical Ubuntu 24.04, A1.Flex, 새 VCN, SSH 공개 키 붙여 넣기(개인 키는 회사 PC `C:\Users\jy.ahn\.ssh\oci-infra.key`, 공개 키는 `.pub`). 새 VCN이라 만들기 화면에서 Public IPv4를 못 켠다 → 만든 뒤 붙인다.
+- 사용자 결정: Always Free만. 유료 전환(Pay As You Go)은 되돌릴 수 없어 보류.
+- 고를 길(사용자 답 기다림): (1) 가끔 Create 다시 누르기 (2) OCI CLI 자동 재시도(사용자가 API 키를 만들어야 함) (3) AMD 소형 무료(E2.1.Micro 1GB)로 먼저.
+
+### 노트북(laptop) — 아직 설치 안 함
+- watchdog 하나로 합치기는 OCI 없이도 할 수 있고 쓸모가 있다(Windows에서 8100만 응답 없는 증상을 자동으로 고침). 순서는 `laptop/watchdog/README.md`. 사용자가 관리자 cmd에서 실행, 써봄 "WSL 시작" 작업을 끄는 순서 포함.
+- 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
+
+## 다음 할 일
+1. 사용자에게 OCI 길을 정해 달라고 하기(위 셋). 정해지면 `monitor/SETUP.md` 순서로.
+2. watchdog 합치기를 사용자와 진행(명령을 한 줄씩, 노트북은 cmd·WSL sh만, 여러 줄 붙여 넣기는 깨진다).
+3. 새 연결기 재시작 방식 실제 확인(위).
+4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.
+5. 알림 채널(나중).
+6. 행사 뒤 import-auto를 비공개로 돌리면 노트북 WSL git 인증(`DEPLOY_GIT: git.exe`) — `ci-cd/RUNNER.md` 9번.
+
+## 노트북에서 알게 된 것
+- 재부팅하면 자동 로그인 → WSL·컨테이너·러너 → 연결기가 사람 손 없이 뜬다. **에이셉 로그인은 풀리고**(Aside에서 다시 로그인) 핀둬둬는 유지된다.
+- WSL 사용자 `young`의 sudo 비밀번호를 사용자가 모른다 → 관리자 일은 cmd에서 `wsl -d Ubuntu -u root ...`.
+- cmd에서 `wsl -- sh -c "... $( ) ..."`는 `$( )`가 바깥에서 먼저 풀린다 → `wsl --exec`.
+- 떠 있는 PowerShell 창은 써봄 연결기다(닫으면 안 됨). 루다 연결기는 최소화된 cmd 창.
+
 ## 2026-12-01 시작
 - 저장소를 만들고 cicd·monitor 에이전트를 띄움. 할 일은 docs/tasks/.
