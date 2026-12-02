@@ -30,8 +30,12 @@ SIZES = os.environ.get("OCI_SIZES", "2:12")
 OS_NAME = os.environ.get("OCI_OS", "Canonical Ubuntu")
 OS_VERSION = os.environ.get("OCI_OS_VERSION", "24.04")
 SUBNET_OCID = os.environ.get("OCI_SUBNET_OCID", "")
-# 만들기 요청 사이에 쉬는 초. 연달아 보내면 OCI가 429(요청이 너무 잦다)로 거절한다(2026-12-03 노트북에서 봄)
-GAP_SEC = int(os.environ.get("OCI_GAP_SEC", "70"))
+# 만들기 요청 사이에 쉬는 초. 연달아 보내면 OCI가 429(요청이 너무 잦다)로 거절한다(2026-12-03 노트북에서 봄).
+# OCI_GAP_SEC를 주면 그 값으로 고정. 안 주면 스스로 가장 짧은 간격을 찾는다(아래 load_gap/save_gap):
+#   둘째 요청이 429 없이 답을 받으면 다음 회차는 10초 줄이고, 429면 그 간격은 "안 되는 값"으로 적고 20초 늘린다.
+#   안 되는 값 바로 위(+10초)에서 멈춘다. 기록은 STATE_DIR/gap.json
+GAP_FIXED = os.environ.get("OCI_GAP_SEC", "")
+GAP_START, GAP_DOWN, GAP_UP, GAP_FLOOR, GAP_CEIL = 60, 10, 20, 5, 200
 
 LOG_FILE = os.path.join(STATE_DIR, "retry.log")
 DONE_FILE = os.path.join(STATE_DIR, "created")
@@ -124,6 +128,42 @@ def public_ip_of(compute, network, compartment, instance_id, wait_seconds=180):
     return None, None
 
 
+GAP_FILE = os.path.join(STATE_DIR, "gap.json")
+
+
+def load_gap():
+    """(지금 쓸 간격, 429가 났던 가장 긴 간격)"""
+    if GAP_FIXED:
+        return int(GAP_FIXED), -1
+    try:
+        import json
+        with open(GAP_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        gap, bad = int(d.get("gap", GAP_START)), int(d.get("bad_max", -1))
+    except Exception:
+        gap, bad = GAP_START, -1
+    return min(max(gap, GAP_FLOOR), GAP_CEIL), bad
+
+
+def save_gap(gap, bad, limited):
+    """이번 회차 결과로 다음 간격을 정해 적는다. limited=True면 이 간격에서 429가 났다. 다음 간격을 돌려준다."""
+    if GAP_FIXED:
+        return gap
+    if limited:
+        bad = max(bad, gap)
+        nxt = min(gap + GAP_UP, GAP_CEIL)
+    else:
+        nxt = max(gap - GAP_DOWN, bad + GAP_DOWN if bad >= 0 else GAP_FLOOR, GAP_FLOOR)
+    try:
+        import json
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(GAP_FILE, "w", encoding="utf-8") as f:
+            json.dump({"gap": nxt, "bad_max": bad}, f)
+    except Exception:
+        pass
+    return nxt
+
+
 def mark_done(text):
     os.makedirs(STATE_DIR, exist_ok=True)
     with open(DONE_FILE, "w", encoding="utf-8") as f:
@@ -185,10 +225,11 @@ def main():
         return 2
 
     attempts = 0
+    gap, gap_bad = load_gap()
     for ocpus, memory in sizes:
         for domain in domains:
-            if attempts and GAP_SEC > 0:
-                time.sleep(GAP_SEC)
+            if attempts and gap > 0:
+                time.sleep(gap)
             attempts += 1
             details = oci.core.models.LaunchInstanceDetails(
                 availability_domain=domain,
@@ -208,10 +249,18 @@ def main():
                 inst = compute.launch_instance(details).data
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
-                    log("자리 없음: %g OCPU / %gGB (%s)" % (ocpus, memory, domain.split(":")[-1]))
+                    note = ""
+                    if attempts > 1:  # 앞 요청 뒤 gap초 쉬고 보낸 요청이 429 없이 답을 받음
+                        nxt = save_gap(gap, gap_bad, limited=False)
+                        note = ", 간격 %d초" % gap + ("" if nxt == gap else " → 다음 %d초" % nxt)
+                    log("자리 없음: %g OCPU / %gGB (%s%s)" % (ocpus, memory, domain.split(":")[-1], note))
                     continue
                 if err.status == 429:
-                    log("잠시 쉼: 요청이 너무 잦다(429)")
+                    if attempts > 1:
+                        nxt = save_gap(gap, gap_bad, limited=True)
+                        log("잠시 쉼: 요청이 너무 잦다(429). 간격 %d초로는 모자람 → 다음 %d초" % (gap, nxt))
+                    else:
+                        log("잠시 쉼: 요청이 너무 잦다(429)")
                     return 0
                 log("문제: 만들기 오류 %s %s: %s" % (err.status, err.code, err.message))
                 return 2

@@ -60,7 +60,7 @@ wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
 ## 바꾸기·멈추기
 - 멈추고 지우기: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/install.sh remove`
 - 서버가 만들어진 뒤에는 타이머가 아무것도 안 한다. 지워도 되고 둬도 된다. 서버를 지우고 다시 잡으려면 `~/.local/state/infra-oci/created`를 지운다.
-- 작은 크기도 받기(2/12가 안 되면 1 OCPU/6GB): `/etc/systemd/system/infra-oci-retry.service.d/sizes.conf`에 `[Service]`와 `Environment=OCI_SIZES=2:12,1:6` 두 줄을 넣고 `systemctl daemon-reload`. 기본은 2/12만. **2026-12-03 노트북에 이렇게 켜 둠.** 만들기 요청을 연달아 보내면 OCI가 429로 거절해서(12-03에 봄) 크기 사이에 70초 쉰다(`OCI_GAP_SEC`).
+- 작은 크기도 받기(2/12가 안 되면 1 OCPU/6GB): `/etc/systemd/system/infra-oci-retry.service.d/sizes.conf`에 `[Service]`와 `Environment=OCI_SIZES=2:12,1:6` 두 줄을 넣고 `systemctl daemon-reload`. 기본은 2/12만. **2026-12-03 노트북에 이렇게 켜 둠.** 만들기 요청을 연달아 보내면 OCI가 429로 거절해서(12-03에 봄) 크기 사이에 쉰다. 쉬는 시간은 스스로 가장 짧은 값을 찾는다: 60초에서 시작해 둘째 요청이 429 없이 답을 받으면 다음 회차에 10초 줄이고, 429가 나면 그 간격을 "안 되는 값"으로 적고 20초 늘린 뒤, 안 되는 값 바로 위(+10초)에서 멈춘다(기록 `~/.local/state/infra-oci/gap.json`, 로그에 "간격 N초"). `OCI_GAP_SEC`를 주면 그 값으로 고정.
 - 간격: `OCI_RETRY_INTERVAL=10min`을 앞에 주고 `install.sh`를 다시 돌린다. 5분보다 짧게 하지 않는다(429).
 - 만든 API 키를 없애려면 콘솔 같은 화면에서 지우고, WSL에서 `rm -r ~/.oci`.
 

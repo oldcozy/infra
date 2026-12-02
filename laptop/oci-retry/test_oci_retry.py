@@ -136,12 +136,46 @@ class RetryTest(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual(fake.launched[1].shape_config.ocpus, 1.0)
         # 두 번째 만들기 요청 전에 쉰다(연달아 보내면 429)
-        self.assertIn(70, self.sleeps)
+        self.assertIn(60, self.sleeps)
 
     def test_single_size_does_not_wait(self):
         fake = Fake(launch=[CAPACITY])
         self.run_main(fake)
-        self.assertNotIn(70, self.sleeps)
+        self.assertNotIn(60, self.sleeps)
+
+    def run_rounds(self, results, env=None):
+        """같은 기록 폴더로 여러 회차를 돌린다. results: 회차마다 둘째 요청 결과('ok' 또는 '429'). 쓴 간격 목록을 돌려준다."""
+        tmp = tempfile.mkdtemp()
+        used = []
+        for r in results:
+            second = CAPACITY if r == "ok" else service_error(429, "TooManyRequests", "slow down")
+            fake = Fake(launch=[CAPACITY, second])
+            full_env = {"OCI_STATE_DIR": tmp, "OCI_SIZES": "2:12,1:6"}
+            full_env.update(env or {})
+            with mock.patch.dict(os.environ, full_env):
+                sys.modules.pop("oci_retry", None)
+                mod = importlib.import_module("oci_retry")
+            with mock.patch.object(oci.config, "from_file", return_value={"tenancy": "t"}),                     mock.patch.object(oci.config, "validate_config"),                     mock.patch.object(oci.core, "ComputeClient", return_value=fake),                     mock.patch.object(oci.core, "VirtualNetworkClient", return_value=fake),                     mock.patch.object(oci.identity, "IdentityClient", return_value=fake),                     mock.patch.object(mod.time, "sleep") as slept:
+                self.assertEqual(mod.main(), 0)
+            used.append([c.args[0] for c in slept.call_args_list][0])
+        return used
+
+    def test_gap_shrinks_until_429_then_settles_just_above(self):
+        # 60, 50, 40에서는 되고 30에서 429 → 50으로 올렸다가 40(안 되는 30 바로 위)에서 멈춘다
+        used = self.run_rounds(["ok", "ok", "ok", "429", "ok", "ok", "ok"])
+        self.assertEqual(used, [60, 50, 40, 30, 50, 40, 40])
+
+    def test_gap_grows_while_429(self):
+        used = self.run_rounds(["429", "429", "ok", "ok", "ok"])
+        self.assertEqual(used, [60, 80, 100, 90, 90])
+
+    def test_gap_never_below_floor(self):
+        used = self.run_rounds(["ok"] * 9)
+        self.assertEqual(used[-3:], [5, 5, 5])
+
+    def test_fixed_gap_is_not_tuned(self):
+        used = self.run_rounds(["ok", "429", "ok"], {"OCI_GAP_SEC": "33"})
+        self.assertEqual(used, [33, 33, 33])
 
     def test_size_over_free_limit_is_refused(self):
         fake = Fake(launch=[obj(id="x")])
