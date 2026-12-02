@@ -27,7 +27,7 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 4 `laptop/watchdog/` (watchdog.cmd·wsl-bg.cmd·busy-count.sh·agents-memory.ps1, 규칙·옮기는 순서는 README)
 - [x] 5 `monitor/grafana/` 데이터소스·대시보드 "서버 노트북"
 - [x] 6 `monitor/SETUP.md`
-- [x] 7 `laptop/oci-retry/`(12-02 메인이 만듦): OCI A1 2 OCPU/12GB 자리 잡기 재시도(API 키, WSL systemd 타이머 5분). 가짜 OCI 시험 9개 통과, 실제 노트북·키로는 아직.
+- [x] 7 `laptop/oci-retry/`(12-02 메인이 만듦): OCI A1 2 OCPU/12GB 자리 잡기 재시도(API 키, WSL systemd 타이머 5분). 가짜 OCI 시험 9개 통과. 12-02 14:22 실제 노트북에 걸림(첫 시도 "자리 없음").
 - [ ] 실제 OCI·노트북에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
 
 ## 끝났다고 볼 증거

@@ -33,7 +33,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 알게 된 것: 페이지 안 스크립트로 자동으로 누르는 방식은 크롬 창이 화면에 안 보이면 요청이 안 나간다(쓰지 말 것). 브라우저 방식은 로그인이 1시간쯤이라 사람이 없을 때는 못 쓴다.
 - VCN: 시도하다가 `vcn-20261202-0930`이 2개 생겼었다. 서브넷 없는 빈 것(01:04 UTC 생성)은 사용자 승인으로 지웠고, 남은 하나(00:45 UTC 생성, 공용 서브넷 `subnet-20261202-0930` 10.0.0.0/24)를 쓴다. 만들기 화면에서 "기존 VCN·기존 서브넷"을 고르면 공인 IPv4 자동 배정이 켜진다.
 - 브라우저로 다시 걸 때 주의: 만들기 화면이 저절로 새로 고쳐져 기본값(E2.1.Micro, 새 VCN, 키 자동 생성)으로 돌아갈 수 있다. 누르기 전에 확인 화면이 "2 core OCPU, 12 GB"인지 매번 본다.
-- 로그인 없이 계속 돌리는 길(12-02 만듦): `laptop/oci-retry/`. 서버 노트북 WSL에서 API 키로 5분마다 시도(systemd 타이머), 잡히면 멈춤. 사용자가 API 키를 만들고 `README.md` 순서대로 걸어야 한다(아직 안 함). 회사 PC `%LOCALAPPDATA%\infra-oci\venv`는 시험용.
+- 로그인 없이 계속 돌리는 길(12-02 만듦): `laptop/oci-retry/`. 서버 노트북 WSL에서 API 키로 5분마다 시도(systemd 타이머), 잡히면 멈춤. **12-02 14:22 사용자가 노트북에 걸었다**(API 키는 노트북 WSL `~/.oci`, 첫 시도 "자리 없음" 정상). 회사 PC 크롬 재시도는 그만둠(겹치면 "Too many requests" 429). 결과 보기: 노트북 cmd `wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"`. 회사 PC `%LOCALAPPDATA%\infra-oci\venv`는 시험용.
 - 잡히면: 공인 IP 붙이기 → `monitor/SETUP.md` 순서로 monitor 담당이 Grafana·Prometheus·Blackbox를 올린다.
 
 ### 노트북(laptop) — 아직 설치 안 함
@@ -41,7 +41,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
 ## 다음 할 일
-1. OCI: 사용자가 노트북에서 `laptop/oci-retry/README.md` 순서로 재시도 타이머 걸기(그 전까지는 로그인해 줄 때마다 브라우저로 재시도). E2.1.Micro로 먼저 시작하는 안은 사용자가 대기로 둠. 잡히면 `monitor/SETUP.md` 순서로(monitor 담당).
+1. OCI: 노트북 타이머가 5분마다 시도 중. 가끔 기록을 물어보고(위 명령), "만들어짐"이 나오면 `monitor/SETUP.md` 순서로(monitor 담당). E2.1.Micro로 먼저 시작하는 안은 사용자가 대기로 둠.
 2. watchdog 합치기를 사용자와 진행(명령을 한 줄씩, 노트북은 cmd·WSL sh만, 여러 줄 붙여 넣기는 깨진다).
 3. 새 연결기 재시작 방식 실제 확인(위).
 4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.

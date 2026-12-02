@@ -19,7 +19,7 @@ OCI 무료 ARM 서버(`infra-monitor`)는 도쿄에서 계속 "Out of capacity"�
 > 명령은 **cmd**에 한 줄씩 붙여 넣는다. `<...>`는 바꿔 넣는다.
 
 ### 1. API 키 만들기 (노트북 브라우저, OCI 콘솔)
-1. 오른쪽 위 프로필 → **User settings** → **Tokens and keys**(또는 API keys) → **Add API key**.
+1. 오른쪽 위 프로필(사람 모양) → **User settings** → 위쪽 탭 **Tokens and keys** → **API keys** 칸의 **Add API key**. 바로 가는 주소: `https://cloud.oracle.com/identity/domains/my-profile/auth-tokens?region=ap-tokyo-1`
 2. **Generate API key pair** → **Download private key**(`.pem` 파일이 내려받기 폴더에 생김) → **Add**.
 3. 뜨는 **Configuration file preview** 글을 **Copy** → 메모장에 붙여 넣고 내려받기 폴더에 `oci-config.txt`로 저장. (`key_file=` 줄은 그대로 둬도 된다. 스크립트가 고친다.)
 
@@ -67,4 +67,5 @@ wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
 ## 알아 둘 것
 - `wsl --shutdown`(watchdog)이나 재부팅 뒤에도 타이머는 WSL이 켜지면 2분 뒤부터 다시 돈다.
 - 무료 한도 근거: Oracle 문서 "Always Free Resources"(2026-12-02 확인) — A1은 월 1,500 OCPU시간·9,000GB시간 = 2 OCPU/12GB, 홈 지역에서만.
-- 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 9개 통과(2026-12-02, 회사 PC). **실제 노트북·실제 키로는 아직 안 돌려 봤다.**
+- 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 9개 통과(2026-12-02, 회사 PC).
+- 실제 노트북: 2026-12-02 14:22 사용자가 3·4단계를 돌려 타이머가 걸렸고 첫 시도 기록이 `자리 없음: 2 OCPU / 12GB (AP-TOKYO-1-AD-1)`로 나왔다(WSL 파이썬 3.14, oci 2.193.0). 만들어지는 경우는 아직 못 봤다.
