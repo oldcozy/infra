@@ -7,6 +7,7 @@
 |---|---|---|---|---|
 | 루다 | `oldcozy/import-auto` | `~/actions-runner/ruda` | `ruda-laptop` | `/mnt/d/prod/ruda` |
 | 써봄(10번) | `oldcozy/blog-auto` | `~/actions-runner/sseobom` | `sseobom-laptop` | `/mnt/d/prod/app` |
+| infra(11번) | `oldcozy/infra` | `~/actions-runner/infra` | `infra-laptop` | `/mnt/d/prod/infra` |
 
 - 명령은 노트북에서 **cmd** 또는 **WSL `sh`** 로 친다(PowerShell 안 씀). `$`로 시작하는 줄은 WSL 안에서 친다.
 - 러너 등록 토큰은 GitHub 화면에서 받아 **노트북 창에 직접** 붙여 넣는다. 채팅·문서·커밋에 넣지 않는다(1시간 뒤 만료되는 일회용).
@@ -195,13 +196,14 @@ wsl -d Ubuntu --cd /mnt/d/prod/app --exec git fetch origin main
    ```
    wsl -d Ubuntu --exec sh -c "ls ~/actions-runner/ruda/*.tar.gz"
    ```
-   - 파일 이름이 나오면 그것을 푼다(러너는 스스로 새 버전으로 올린다):
+   - 파일 이름이 나오면 그것을 푼다(러너는 스스로 새 버전으로 올린다). 노트북에 남아 있는 이름은 `runner.tar.gz`다
+     (2026-12-02 확인. 예전에 적어 둔 `actions-runner-linux-x64-*.tar.gz`로는 못 찾았다). 다른 이름이 나오면 그 이름으로 바꿔 넣는다:
      ```
-     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && tar xzf ~/actions-runner/ruda/actions-runner-linux-x64-*.tar.gz && ls config.sh"
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && tar xzf ~/actions-runner/ruda/runner.tar.gz && ls config.sh"
      ```
    - `No such file`이면 화면 **Download** 칸의 `curl -o ...` 줄을 그대로 넣어 받는다(`<화면의 curl 줄>` 자리에):
      ```
-     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && <화면의 curl 줄> && tar xzf ./actions-runner-linux-x64-*.tar.gz && ls config.sh"
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/sseobom && <화면의 curl 줄> && tar xzf ./*.tar.gz && ls config.sh"
      ```
    끝에 `config.sh`가 나오면 된다.
 
@@ -249,3 +251,123 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$
 - 써봄 배포가 하는 일: 진행 중 Aside·워커 작업을 최대 70분 기다림 → DB 변경이 들어오면 `D:\prod\backups`에 덤프 → 받기 → 앱 코드가 바뀌었으면 빌드 → 응답 확인 → 연결기 코드가 바뀌었으면 작업 `blog-auto 체험단 연결기`를 끝내고 켬(루다 연결기는 안 건드림).
 - 두 앱 배포가 같은 때 겹치면 `deploy.sh`가 노트북 잠금(`/tmp/oldcozy-laptop-deploy.lock`)으로 하나씩 돌린다.
 - 멈추기·지우기는 8번과 같다(폴더만 `sseobom`).
+
+## 11. infra 러너 등록 (2026-12-03, 써봄에서 실제로 된 10번 명령을 infra 이름으로 바꾼 것)
+
+infra 저장소 자신도 자동으로 받는다: main에 push → CI(GitHub 서버) → 통과하면 이 러너가 노트북의 `D:\prod\infra`를 그 커밋으로 맞춘다
+(사용자가 `git pull` 안 해도 됨). **파일을 받아 오는 것까지만** 한다. 설치·작업 스케줄러·systemd는 건드리지 않고,
+`install-tasks.cmd`·`install-exporter.cmd`·`oci-retry/install.sh`가 바뀌면 실행 요약에 "다시 돌려 주세요"라고 알리기만 한다.
+
+러너 한 벌 더: 폴더 `~/actions-runner/infra`, 이름·라벨 `infra-laptop`, 운영 폴더 `/mnt/d/prod/infra`.
+아래는 전부 **노트북 cmd에 한 줄씩** 붙여 넣는다(PowerShell 아님). **infra 것으로는 아직 실제로 안 돌려 봤다.** 다르게 나오면 그 출력을 보여 준다.
+
+비밀값은 필요 없다(러너가 자기 저장소를 기본 토큰으로 받고, 운영 폴더는 러너가 받은 로컬 폴더에서 가져온다. `INFRA_READ_TOKEN`과 무관).
+
+### 11-0. 순서 (처음 한 번)
+1. 워크플로(`.github/workflows/ci.yml`·`deploy.yml`)가 든 커밋을 main에 push → Actions에서 **CI**가 초록인지 본다.
+   이때 Deploy는 "건너뜀"으로 끝난다(변수 `INFRA_CD_ENABLED`가 아직 없어서. 러너를 기다리며 줄 서지 않는다).
+2. 아래 11-1~11-5로 러너를 등록한다.
+3. Actions → **Deploy** → **Run workflow** → `dry_run` 체크 → Run. 기록에 "지금: … 받을 것: …"과 "(dry-run)"이 나오고 초록이면 된다.
+4. 같은 화면에서 `dry_run` 없이 Run → "빨리 감기" 또는 "새 커밋 없음"이 나오면 된다.
+5. 자동 켜기: `https://github.com/oldcozy/infra/settings/variables/actions` → **New repository variable** → 이름 `INFRA_CD_ENABLED`, 값 `1`.
+   이제부터 main에 push하면 CI 통과 뒤 자동으로 받는다.
+
+### 11-1. 운영 폴더를 WSL git으로 읽을 수 있는지
+
+```
+wsl -d Ubuntu --exec git config --global --add safe.directory /mnt/d/prod/infra
+```
+```
+wsl -d Ubuntu --cd /mnt/d/prod/infra --exec git status --short --branch
+```
+
+- 둘째 줄은 `## main...origin/main` **한 줄만** 나와야 한다(뒤에 `[behind N]`이 붙는 것은 괜찮다).
+  - 파일 이름이 나오면(커밋 안 된 변경) 받기가 "아무것도 하지 않고 실패"한다. 아무것도 고치지 말고 그 출력을 보여 준다.
+  - `??`로 시작하는 줄(추적 안 하는 파일, 예: `laptop/config.local.cmd`)은 괜찮다. 받기는 그런 파일을 건드리지 않는다.
+  - `## main`이 아니면(다른 브랜치) 받기가 실패한다.
+- 이 PC에서 해 본 것(12-03): Windows git으로 받은 폴더(`core.autocrlf=true`, `core.filemode=false`)를 WSL git으로 읽어도 깨끗했고,
+  WSL git으로 받은 뒤 Windows git으로 봐도 깨끗했다(`.gitattributes`가 줄바꿈을 정해 줘서). 실제 노트북에서는 위 둘째 줄로 확인한다.
+
+### 11-2. 러너 받기
+
+1. `https://github.com/oldcozy/infra/settings/actions/runners/new` 열기 → **Linux**, **x64**. 이 화면은 토큰 때문에 계속 열어 둔다.
+2. 폴더 만들기:
+   ```
+   wsl -d Ubuntu --exec sh -c "mkdir -p ~/actions-runner/infra"
+   ```
+3. 루다 때 받은 묶음 파일(`runner.tar.gz`)을 푼다:
+   ```
+   wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/infra && tar xzf ~/actions-runner/ruda/runner.tar.gz && ls config.sh"
+   ```
+   - `No such file`이면 이름을 본다: `wsl -d Ubuntu --exec sh -c "ls ~/actions-runner/ruda/*.tar.gz ~/actions-runner/sseobom/*.tar.gz"` → 나온 이름으로 바꿔 넣는다.
+   - 아무것도 없으면 화면 **Download** 칸의 `curl -o ...` 줄을 그대로 넣어 받는다:
+     ```
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/infra && <화면의 curl 줄> && tar xzf ./*.tar.gz && ls config.sh"
+     ```
+   끝에 `config.sh`가 나오면 된다.
+
+### 11-3. 등록 (토큰은 화면 **Configure** 칸의 `--token` 뒤 값을 직접 붙여 넣는다. 채팅·문서에 넣지 않는다)
+
+```
+wsl -d Ubuntu --cd /home/young/actions-runner/infra --exec ./config.sh --unattended --url https://github.com/oldcozy/infra --token <토큰> --name infra-laptop --labels infra-laptop --work _work --replace
+```
+
+- `Runner successfully added`·`Settings Saved`가 나오면 된다. 토큰은 1시간 뒤 못 쓴다(다시 받으면 됨).
+
+### 11-4. 서비스로 등록 (WSL이 다시 켜져도 러너가 뜨게)
+
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/infra -- sh -c "./svc.sh install young && ./svc.sh start"
+```
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/infra --exec ./svc.sh status
+```
+```
+wsl -d Ubuntu --exec systemctl is-enabled actions.runner.oldcozy-infra.infra-laptop.service
+```
+
+- 둘째 줄에 `active (running)`, 셋째 줄에 `enabled`가 나오면 된다.
+- GitHub 화면 Settings → Actions → Runners에 `infra-laptop`이 **Idle**(초록)로 보이면 된다.
+
+### 11-5. 서비스 조건에서 운영 폴더·표시 폴더를 쓸 수 있는지 (읽기만 하는 확인)
+
+```
+wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "cd /mnt/d/prod/infra && git status --short --branch | head -n 3; test -w .git && echo git-OK; test -w /mnt/c/ProgramData/infra-deploy && echo flag-OK; ls -l /mnt/c/ProgramData/infra-metrics/inside.prom /mnt/c/ProgramData/infra-metrics/watchdog.prom"
+```
+
+- `## main...`, `git-OK`, `flag-OK`, 그리고 `.prom` 두 파일(시각이 방금)이 나오면 된다.
+- `dubious ownership`이 나오면 11-1 첫 줄이 안 먹은 것이다(그 출력을 보여 준다).
+- `flag-OK`가 안 나오면 watchdog 멈춤 표시를 못 세운다(받기는 경고만 하고 계속한다).
+
+### 11-6. 받기가 하는 일 (`ci-cd/infra-sync.sh`)
+
+1. 운영 폴더가 `main`이고 커밋 안 된 변경이 없는지 본다. 있으면 **아무것도 하지 않고 실패**. 노트북에만 있는 커밋이 있어도 실패.
+2. 바뀐 파일을 센다. 1분마다 도는 배치 파일(`laptop/**/*.cmd`)이 바뀌면:
+   watchdog 멈춤 표시 `C:\ProgramData\infra-deploy\watchdog.pause`를 세우고 → 감시 스크립트의 이번 회차가 끝나길 기다렸다가
+   (`inside.prom`·`watchdog.prom`이 방금 새로 쓰인 순간 + 10초, 최대 150초) → 받고 → 표시를 지운다(실패·취소여도).
+   사용자가 먼저 세워 둔 멈춤 표시는 건드리지 않는다. 그 밖의 파일만 바뀌었으면 바로 받는다.
+3. 러너가 받은 폴더에서 가져와 빨리 감기(`git merge --ff-only`). GitHub에 다시 접속하지 않는다.
+4. 실행 요약(Actions → Deploy 실행 → Summary): 어느 커밋에서 어느 커밋으로, 바뀐 파일, **다시 돌려야 하는 파일과 그 명령**, 되돌리는 법.
+
+- 루다·써봄 배포와 겹쳐도 된다(앱 배포는 자기 러너 폴더의 infra 사본을 쓰고 `D:\prod\infra`를 읽지 않는다). 그래서 앱 배포 잠금은 같이 쓰지 않는다.
+- 커밋 제목에 `[skip ci]`가 있으면 CI가 안 돌고, 그러면 받기도 안 돈다(필요하면 Run workflow로).
+- 러너가 꺼져 있으면(노트북·WSL 꺼짐) Deploy는 10분 기다리다 "취소됨"으로 끝난다. 켜진 뒤 Run workflow로 다시 돌리거나, 다음 push 때 같이 받아진다.
+
+### 11-7. 되돌리기
+
+받을 때마다 실행 요약 끝에 "되돌리기" 줄이 나온다(직전 커밋 번호 포함).
+
+- **Actions에서(권장)**: Deploy → Run workflow → `rollback_to`에 그 커밋 번호 → Run. 먼저 `dry_run`을 같이 체크해 보면 무엇이 빠지는지 볼 수 있다.
+- **노트북에서 급할 때(한 줄, 직전 커밋으로)**:
+  ```
+  wsl -d Ubuntu --cd /mnt/d/prod/infra --exec git reset --keep refs/infra-deploy/prev
+  ```
+  (받을 때마다 직전 커밋을 이 이름으로 적어 둔다. 이 한 줄은 watchdog이 도는 틈을 고르지 않으므로 `.cmd`가 바뀌는 되돌리기는 Actions 쪽이 안전하다.)
+- 되돌린 뒤에도 main에는 그 커밋이 남아 있다. **다음 push가 CI를 통과하면 다시 main 끝으로 맞춰진다.** 계속 빼 두려면
+  개발 PC에서 `git revert`로 되돌리는 커밋을 만들어 push하거나, 변수 `INFRA_CD_ENABLED`를 지워 자동 받기를 꺼 둔다.
+- 되돌려도 이미 돌린 설치(작업 스케줄러·systemd 유닛)는 그대로다. 요약의 "다시 돌려야 하는 파일"을 보고 필요하면 다시 돌린다.
+
+### 11-8. 멈추기
+
+- 자동 받기만 끄기: 변수 `INFRA_CD_ENABLED` 지우기(또는 값을 `0`으로). 수동 Run workflow는 그대로 된다.
+- 러너 멈추기·지우기: 8번과 같다(폴더만 `infra`). 손으로 받기는 예전처럼 `cd /d D:\prod\infra && git pull`.

@@ -4,3 +4,4 @@ self-hosted-runner:
   labels:
     - ruda-laptop
     - sseobom-laptop
+    - infra-laptop

@@ -46,6 +46,28 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - 노트북 러너 ruda-laptop 등록·서비스·Windows 명령 확인 끝(2026-12-01). import-auto에 워크플로 넣음(52a3d4e). 첫 실제 배포 결과는 HANDOFF에.
 - 실제 배포(12-02까지 Deploy #1~#7): #2~#4는 연결기 재시작 실패(서버 배포는 됨) → PID 파일 방식으로 고침 → #7에서 연결기 재시작까지 성공(경고 0개).
 
+## infra 저장소 자신의 CI/CD (2026-12-03 cicd, **실제 GitHub Actions·노트북 확인은 아직**)
+사용자와 정한 방향: 테스트는 자동, 노트북 반영(`D:\prod\infra`)도 자동. 단 **파일을 받아 오는 것까지만**(설치·작업 스케줄러·systemd는 알리기만).
+- [x] `.github/workflows/ci.yml`: push(main)·PR·수동, GitHub 서버 러너만.
+  - `tests`(ubuntu): `ci-cd/tests/repo_check.sh`(모든 `.sh`의 `sh -n`, JSON, 줄바꿈) → `deploy_test.sh` → `infra_sync_test.sh` → `laptop/watchdog/tests/busy_count_test.sh`(있으면).
+  - `oci-retry`(ubuntu, 파이썬 3.12, `oci==2.193.0`): `laptop/oci-retry/test_oci_retry.py`.
+  - `lint`(ubuntu): shellcheck(`ci-cd/**`는 경고 이상이면 실패, `laptop/**`는 경고로만), actionlint 1.7.12(해시 고정, 이 저장소 워크플로 + 앱 틀).
+  - `watchdog`(windows, `test_watchdog.py`가 있을 때만): 처음에는 실패해도 막지 않고 경고만(`continue-on-error`). 몇 번 통과하면 뺀다.
+- [x] `.github/workflows/deploy.yml`: `workflow_run`(CI, main push 성공) + `workflow_dispatch`(`dry_run`, `rollback_to`), `[self-hosted, infra-laptop]`.
+  - 자동은 저장소 변수 `INFRA_CD_ENABLED=1`일 때만(러너 등록 전에는 건너뜀). 러너가 꺼져 있으면 `guard` 작업(GitHub 서버)이 10분 뒤 실행을 취소.
+- [x] `ci-cd/infra-sync.sh`(받기): 러너가 `actions/checkout`(main 끝, 전체 기록)으로 받은 **로컬 폴더에서** 운영 폴더가 fetch → `merge --ff-only`. 비밀값 없음.
+  - 더러운 작업 트리·main 아님·노트북에만 있는 커밋·main에 없는 커밋·디스크 모자람(`/mnt/c:2 /mnt/d:2`) → 아무것도 안 바꾸고 실패. 추적 안 하는 파일(`laptop/config.local.cmd`)은 그대로 둔다.
+  - 옛 커밋이 늦게 오면 아무것도 안 함. `rollback_to`를 적었을 때만 `git reset --keep`으로 되돌림. 직전 커밋은 `refs/infra-deploy/prev`.
+  - 실행 중 스크립트: `laptop/**/*.cmd`가 바뀔 때만 멈춤 표시(`/mnt/c/ProgramData/infra-deploy/watchdog.pause`)를 세우고, `inside.prom`·`watchdog.prom`이 방금(20초 안) 쓰인 순간(회차가 막 끝남)을 최대 150초 기다리고, 뒤따르는 `host-check.cmd`가 끝나게 10초 더 쉰 뒤 받고, 표시를 지운다. 이미 있던 표시는 안 건드림.
+  - 앱 배포 잠금(`/tmp/oldcozy-laptop-deploy.lock`)은 안 쓴다(앱 배포는 자기 러너 폴더의 infra 사본을 써서 겹쳐도 탈이 없고, 같이 쓰면 써봄 빌드 뒤에 줄을 선다). 자기 잠금만.
+  - 요약: 커밋 → 커밋, 바뀐 파일, 다시 돌려야 하는 파일(`install-tasks.cmd`·`install-exporter.cmd`·`oci-retry/install.sh`)과 명령, 되돌리는 법.
+- [x] `ci-cd/RUNNER.md` 11번(infra 러너 등록·첫 적용 순서·되돌리기), 10-2 묶음 파일 이름(`runner.tar.gz`) 고침.
+- [x] 처음 돌린 shellcheck 0.9.0·actionlint 1.7.12(이 PC WSL의 ubuntu:24.04 컨테이너): `ci-cd/**` 경고 이상을 고침(시험 파일의 `cd` 실패 처리, 안 쓰는 변수, 주석이 지시문으로 읽힌 것). actionlint 지적 없음.
+  - `deploy.sh`: `cd /mnt/c 2>/dev/null;` 여섯 곳을 `|| true`로(컨테이너처럼 `/mnt/c`가 없으면 `set -e`로 연결기 재시작 단계에서 죽었다. 노트북에는 `/mnt/c`가 있어 동작은 같다).
+- 시험: `sh ci-cd/tests/infra_sync_test.sh`(21경우), `sh ci-cd/tests/repo_check.sh`(Windows 작업 폴더면 Git Bash에서). `deploy_test.sh`는 83(32번 써봄 틀 시험 다섯 확인은 PyYAML이 없으면 건너뛰어 78이 된다 → CI는 PyYAML을 깔고, 건너뛰면 실패로 친다).
+- 이 PC에서 해 본 것: Windows git으로 받은 폴더(C 드라이브, `autocrlf=true`·`filemode=false`)를 WSL에서 `infra-sync.sh`로 받음 → 받기 전후 WSL git·Windows git 모두 깨끗, `.cmd`는 CRLF. `SYNC_GIT=git.exe`도 됨.
+- 남은 것: main에 합친 뒤 첫 CI 결과, 러너 등록(RUNNER 11번), dry_run → 실제, `INFRA_CD_ENABLED` 켜기. Windows 러너에서 watchdog 시험이 도는지.
+
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
 - RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.
