@@ -43,7 +43,7 @@ if not defined SSEOBOM_DIR set "SSEOBOM_DIR=/mnt/d/prod/app"
 if not defined SSEOBOM_SERVICE set "SSEOBOM_SERVICE=backend"
 
 rem My GPT(my-gpt): 세 번째 앱(12-03 넣음. 노트북에는 아직 없음). 연결기·진행 중 작업 개념이 없다. 주소 하나
-rem   MYGPT_WIN_DIR        운영 폴더(Windows에서 본 경로). **이 폴더가 없으면 아직 설치 전으로 보고 조용히 건너뛴다**(확인·로그·지표 없음)
+rem   MYGPT_WIN_DIR        운영 폴더(Windows에서 본 경로). **이 폴더나 그 안의 .env가 없으면 아직 설치 전으로 보고 조용히 건너뛴다**(확인·로그·지표 없음)
 rem   MYGPT_NO_WSL_RESTART 1이면 이 앱이 안 될 때 그 컨테이너만 다시 띄운다. WSL 다시 켜기(중계 꼬임 3분·12분) 판단에는 넣지 않는다
 rem                        (wsl --shutdown은 루다·써봄을 함께 끊는다. My GPT 하나 때문에 둘을 끊지 않는다)
 rem   코덱스 로그인 풀림·한도 소진은 health에 안 나타난다(다시 띄워도 안 낫는 상태라 앱이 일부러 뺐다) → watchdog은 모른다

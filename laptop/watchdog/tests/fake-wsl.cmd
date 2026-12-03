@@ -7,12 +7,14 @@ rem   hang_once    있으면 /bin/true가 한 번만 굳는다(파일을 지우�
 rem   busy         busy-count.sh 출력(기본 "0 0")
 rem   in_ruda, in_sseobom, in_mygpt   WSL 안 health 코드(주소에 in/ruda·in/sseobom·in/mygpt가 들어 있을 때. 기본 200)
 rem   df_free      df가 내는 남은 바이트(없으면 df 실패)
+rem   up_rc        app-up.sh(컨테이너 다시 띄우기)의 끝 코드(기본 0. 3이면 이미지 없음: 이미지 이름을 한 줄 낸다)
 setlocal EnableExtensions
 >> "%FAKE_DIR%\calls.log" echo %*
 if "%~1"=="-l" goto list
 if "%~1"=="--shutdown" goto shutdown
 echo %* | findstr /c:"/bin/true" >nul && goto ping
 echo %* | findstr /c:"busy-count.sh" >nul && goto busy
+echo %* | findstr /c:"app-up.sh" >nul && goto appup
 echo %* | findstr /c:"--exec curl" >nul && goto incurl
 echo %* | findstr /c:"--exec df" >nul && goto df
 exit /b 0
@@ -57,6 +59,12 @@ exit /b 0
 :busy
 if exist "%FAKE_DIR%\busy" (type "%FAKE_DIR%\busy") else (echo 0 0)
 exit /b 0
+
+:appup
+if not exist "%FAKE_DIR%\up_rc" exit /b 0
+set /p RC=<"%FAKE_DIR%\up_rc"
+if "%RC%"=="3" echo fake-app:latest
+exit /b %RC%
 
 :incurl
 set "F=in_other"

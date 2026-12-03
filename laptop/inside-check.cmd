@@ -11,7 +11,7 @@ rem   (12-03 새 콘솔에서 확인. 작업 스케줄러는 매번 새 콘솔�
 rem 노트북 안쪽 확인: Windows에서 앱 health를 불러 windows_exporter textfile(inside.prom)로 남긴다.
 rem 작업 스케줄러 "infra 안쪽 확인"이 1분마다 실행. 주소는 config.cmd(연결기가 쓰는 길, watchdog과 같은 기준).
 rem   루다: 127.0.0.1:8100 하나.  써봄: Tailscale 주소(첫째) + 127.0.0.1:8000(둘째)
-rem   My GPT: 127.0.0.1:8200 하나. 운영 폴더(MYGPT_WIN_DIR)가 없으면 부르지 않는다(laptop_app_installed{app="mygpt"} 0)
+rem   My GPT: 127.0.0.1:8200 하나. 운영 폴더(MYGPT_WIN_DIR)나 그 안의 .env가 없으면 부르지 않는다(laptop_app_installed{app="mygpt"} 0)
 rem   laptop_inside_up             앱마다 하나. 주소 중 하나라도 200이면 1(watchdog이 정상으로 보는 기준)
 rem   laptop_inside_path_duration_seconds·laptop_inside_path_curl_exit  주소마다 걸린 시간·curl 끝 코드(1분짜리 깜빡임의 원인을 가리려고)
 rem   laptop_inside_path_up        주소마다 하나(path="main" 첫째 / "alt" 둘째, target=주소의 호스트:포트). 어느 길이 응답했는지 본다
@@ -21,9 +21,10 @@ if not exist "%METRICS_DIR%" mkdir "%METRICS_DIR%"
 
 call :probe_app RUDA
 call :probe_app SSEOBOM
-rem My GPT: 운영 폴더가 없으면(아직 설치 전) 부르지 않고, laptop_app_installed 0만 남긴다
+rem My GPT: 운영 폴더나 그 안의 .env가 없으면(아직 설치 전) 부르지 않고, laptop_app_installed 0만 남긴다
 set "MYGPT_ON=1"
 if defined MYGPT_WIN_DIR if not exist "%MYGPT_WIN_DIR%\" set "MYGPT_ON=0"
+if defined MYGPT_WIN_DIR if not exist "%MYGPT_WIN_DIR%\.env" set "MYGPT_ON=0"
 if "!MYGPT_ON!"=="1" call :probe_app MYGPT
 
 rem 다 쓴 뒤 한 번에 바꿔 끼운다(windows_exporter가 반쯤 쓴 파일을 읽지 않게). *.prom만 읽으므로 .tmp는 무시된다.

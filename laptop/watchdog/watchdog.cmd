@@ -23,7 +23,8 @@ rem        (써봄 127.0.0.1:8000은 Aside가 일하는 동안 거부되는 일�
 rem        My GPT: 127.0.0.1:8200 하나. 운영 폴더가 없으면(설치 전) 건너뛴다. 안 되면 그 컨테이너만 다시 띄우고 **WSL은 끄지 않는다**
 rem        1분 → 기록만(curl 오류 코드·걸린 시간·WSL 안에서의 응답을 남겨 깜빡임의 원인을 가린다)
 rem        3분 → WSL 안의 127.0.0.1 포트가 응답하면 Windows 중계 꼬임(12-01 장애) → WSL 다시 켜기로
-rem              WSL 안에서도 응답 없으면 그 앱 컨테이너만 다시 띄움(docker compose up -d, restart)
+rem              WSL 안에서도 응답 없으면 그 앱 컨테이너만 다시 띄움(app-up.sh: up -d --no-build, restart. **빌드는 하지 않는다**)
+rem              이미지가 없으면 띄우지 않고 로그만("이미지 없음, 배포가 처음 빌드함"). 그 앱 때문에 WSL을 다시 켜지도 않는다
 rem       12분 → WSL 다시 켜기로
 rem   5) WSL을 다시 켜야 하면 먼저 진행 중 Aside·워커 작업 수를 센다(busy-count.sh). 있으면 최대 30분 기다림
 rem   6) 상태를 watchdog.prom(그라파나)과 watchdog.log에 남기고, host-check.cmd(디스크·연결기 PID·Aside)를 부른다
@@ -42,7 +43,7 @@ del /q "%STATE_DIR%\wsl-*.ok*" >nul 2>&1
 for %%f in ("%LOG%") do if %%~zf GTR 1048576 move /y "%LOG%" "%STATE_DIR%\watchdog.prev.log" >nul
 
 rem ---- 상태 읽기(파일 하나에 숫자 하나) ----
-set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal mygpt_fails mygpt_relay mygpt_ctr mygpt_alt mygpt_failtotal"
+set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal mygpt_fails mygpt_relay mygpt_ctr mygpt_alt mygpt_failtotal ruda_noimg sseobom_noimg mygpt_noimg"
 for %%v in (%STATE_VARS%) do call :load %%v
 rem 지난 회차에 본 표시 파일 시각(글자 그대로 비교만 하므로 날짜 형식·언어와 상관없음)
 set "deploy_mtime="
@@ -56,12 +57,15 @@ set "WSL_OK=1"
 rem WSL_STATE: 1 켜져 있음 / 0 꺼져 있음 / -1 모름(못 물어봄)
 set "WSL_STATE=-1"
 set "NEED_WSL="
-rem My GPT 운영 폴더가 없으면(아직 설치 전) 그 앱은 없는 것으로 본다: 확인·로그·지표를 모두 건너뛴다
+rem My GPT 운영 폴더나 그 안의 .env가 없으면(아직 설치 전) 그 앱은 없는 것으로 본다: 확인·로그·지표를 모두 건너뛴다
+rem (폴더만 받은 직후에는 .env도 이미지도 없다. 이미지가 있는지는 WSL을 불러야 알 수 있어 매분 보지 않고, 다시 띄울 때만 본다)
 set "mygpt_absent=0"
 if defined MYGPT_WIN_DIR if not exist "%MYGPT_WIN_DIR%\" set "mygpt_absent=1"
+if defined MYGPT_WIN_DIR if not exist "%MYGPT_WIN_DIR%\.env" set "mygpt_absent=1"
 if "!mygpt_absent!"=="1" (
     set "mygpt_fails=0"
     set "mygpt_relay=0"
+    set "mygpt_noimg=0"
 )
 
 rem ---- 0) 멈춤 표시가 있으면 아무것도 하지 않음 ----
@@ -79,6 +83,9 @@ if exist "%PAUSE_FLAG%" (
     set "sseobom_relay=0"
     set "mygpt_fails=0"
     set "mygpt_relay=0"
+    set "ruda_noimg=0"
+    set "sseobom_noimg=0"
+    set "mygpt_noimg=0"
     set "busy_wait=0"
     goto finish
 )
@@ -234,6 +241,7 @@ set "%A%_alt=1"
 if !%A%_fails! GTR 0 call :log "%A% 응답 돌아옴(!%A%_fails!분 만에)"
 set "%A%_fails=0"
 set "%A%_relay=0"
+set "%A%_noimg=0"
 exit /b 0
 
 :app_fail
@@ -246,10 +254,12 @@ if !F!==1 (
     call :in_code 5
     call :log "%A% 응답 없음(Windows→!TRIED! / 같은 때 WSL 안 코드 !IN!) - 지켜봄"
 )
-rem 조치하는 회차: RESTART_AFTER분째. WSL을 다시 켜지 않는 앱은 그 뒤에도 NOWSL_RETRY_EVERY분마다 한 번 더
+rem 조치하는 회차: RESTART_AFTER분째. WSL을 다시 켜지 않는 앱·이미지가 없던 앱은 그 뒤에도 NOWSL_RETRY_EVERY분마다 한 번 더
 set "DO=0"
+set "SLOW=!NOWSL!"
+if "!%A%_noimg!"=="1" set "SLOW=1"
 if !F!==%RESTART_AFTER% set "DO=1"
-if "!NOWSL!"=="1" if !F! GTR %RESTART_AFTER% (
+if "!SLOW!"=="1" if !F! GTR %RESTART_AFTER% (
     set /a R=^(F-%RESTART_AFTER%^) %% %NOWSL_RETRY_EVERY%
     if !R!==0 set "DO=1"
 )
@@ -264,18 +274,40 @@ if "!DO!"=="1" (
             call :log "%A% %RESTART_AFTER%분 응답 없음, WSL 안에서는 응답함 → Windows 중계 꼬임으로 봄(12-01과 같음)"
         )
     ) else (
-        call :log "%A% !F!분 응답 없음(WSL 안에서도 코드 !IN!) → 컨테이너 다시 띄움"
-        call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%ADIR%" --exec timeout 180 docker compose up -d >nul 2>&1
-        call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%ADIR%" --exec timeout 180 docker compose restart %ASVC% >nul 2>&1
-        set /a %A%_ctr+=1
+        call :app_up
     )
 )
 if "!NOWSL!"=="1" exit /b 0
+rem 이미지가 없는 앱은 WSL을 다시 켜도 낫지 않는다(다른 앱만 끊긴다) → WSL 다시 켜기를 청하지 않는다
+if "!%A%_noimg!"=="1" exit /b 0
 if "!%A%_relay!"=="1" if !F! GEQ %RESTART_AFTER% (
     set "NEED_WSL=%A% Windows 쪽 중계 꼬임 !F!분"
     exit /b 0
 )
 if !F! GEQ %WSL_AFTER% set "NEED_WSL=%A% !F!분 넘게 응답 없음"
+exit /b 0
+
+rem 그 앱 컨테이너를 다시 띄운다(app-up.sh, WSL 호출 한 번). **빌드는 하지 않는다**: 빌드는 배포만 한다(디스크 확인·노트북 잠금을 거침)
+rem app-up.sh 끝 코드: 0 띄움 / 3 이미지 없음(안 띄움, 표준 출력에 이미지 이름) / 그 밖 실패(5 up, 6 restart, 7 docker 응답 없음)
+:app_up
+set "UPF=%STATE_DIR%\appup.tmp"
+call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%HERE%" --exec sh app-up.sh "%ADIR%" "%ASVC%" > "%UPF%" 2>nul
+set "UP_RC=!errorlevel!"
+set "UP_IMG="
+if exist "%UPF%" set /p UP_IMG=<"%UPF%"
+del "%UPF%" >nul 2>&1
+if "!UP_RC!"=="3" (
+    if not "!%A%_noimg!"=="1" call :log "%A% !F!분 응답 없음(WSL 안에서도 코드 !IN!), 이미지 없음(!UP_IMG!) → 다시 띄우지 않음. 배포가 처음 빌드함(watchdog은 빌드하지 않는다)"
+    set "%A%_noimg=1"
+    exit /b 0
+)
+set "%A%_noimg=0"
+set /a %A%_ctr+=1
+if "!UP_RC!"=="0" (
+    call :log "%A% !F!분 응답 없음(WSL 안에서도 코드 !IN!) → 컨테이너 다시 띄움"
+) else (
+    call :log "%A% !F!분 응답 없음(WSL 안에서도 코드 !IN!) → 컨테이너 다시 띄우기 실패(app-up.sh 코드 !UP_RC!)"
+)
 exit /b 0
 
 rem %1 = 주소. 결과: C_CODE(HTTP 코드, 응답 없으면 000), C_SECS(걸린 초), C_RC(curl 끝 코드: 0 정상, 7 연결 거부, 28 시간 초과, 52 빈 응답, 56 받다 끊김)
@@ -315,6 +347,9 @@ set "sseobom_fails=0"
 set "sseobom_relay=0"
 set "mygpt_fails=0"
 set "mygpt_relay=0"
+set "ruda_noimg=0"
+set "sseobom_noimg=0"
+set "mygpt_noimg=0"
 if "!BG_OK!"=="0" (
     call :up_failed "다시 켠 WSL이 응답 없음"
     exit /b 0
@@ -419,6 +454,11 @@ set "TMPF=%METRICS_DIR%\watchdog.prom.tmp"
 >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="ruda"} !ruda_ctr!
 >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="sseobom"} !sseobom_ctr!
 if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="mygpt"} !mygpt_ctr!
+>> "%TMPF%" echo # HELP laptop_watchdog_image_missing 1 if the app was down and its image was missing, so the watchdog did not start it (it never builds).
+>> "%TMPF%" echo # TYPE laptop_watchdog_image_missing gauge
+>> "%TMPF%" echo laptop_watchdog_image_missing{app="ruda"} !ruda_noimg!
+>> "%TMPF%" echo laptop_watchdog_image_missing{app="sseobom"} !sseobom_noimg!
+if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_image_missing{app="mygpt"} !mygpt_noimg!
 >> "%TMPF%" echo # HELP laptop_watchdog_fail_streak Consecutive failed health checks from Windows (minutes).
 >> "%TMPF%" echo # TYPE laptop_watchdog_fail_streak gauge
 >> "%TMPF%" echo laptop_watchdog_fail_streak{app="ruda"} !ruda_fails!

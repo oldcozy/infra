@@ -124,8 +124,10 @@ class Box:
     def answer(self, path, status, body="ok"):
         self.server.answers[path] = (status, body)
 
-    def install_mygpt(self):
+    def install_mygpt(self, env=True):
         (self.tmp / "my-gpt").mkdir()
+        if env:
+            (self.tmp / "my-gpt" / ".env").write_text("X=1\n", encoding="ascii")
 
     def flag(self, minutes):
         """배포 표시 파일을 만들고 시각을 '기준 + minutes분'으로 둔다(cmd는 분까지만 본다)."""
@@ -201,7 +203,7 @@ class WatchdogTest(Base):
         self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
         self.assertEqual(p["laptop_watchdog_paused"], "0")
         self.assertEqual(b.calls("--shutdown"), [])
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
 
     def test_relay_tangle_waits_for_busy_then_restarts_wsl(self):
         """루다가 Windows에서만 응답 없음(WSL 안 200) 3분 → 중계 꼬임 → 진행 중 작업 기다림 → 0개 되면 WSL 다시 켬"""
@@ -217,7 +219,7 @@ class WatchdogTest(Base):
         self.assertEqual(b.prom()["laptop_watchdog_waiting_busy"], "1")
         b.run()
         self.assertEqual(b.calls("--shutdown"), [])
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         b.touch("busy", "0 0")
         b.run()
         self.assertEqual(len(b.calls("--shutdown")), 1)
@@ -245,19 +247,55 @@ class WatchdogTest(Base):
         b.touch("in_sseobom", "000")
         b.run(times=3)
         self.assertEqual(self.count("컨테이너 다시 띄움"), 1)
-        docker = b.calls("docker compose")
-        self.assertEqual(len(docker), 2)
-        self.assertTrue(all("/fake/sseobom" in c for c in docker))
-        self.assertIn("up -d", docker[0])
-        self.assertIn("restart backend", docker[1])
+        up = b.calls("app-up.sh")
+        self.assertEqual(len(up), 1)
+        self.assertIn("/fake/sseobom", up[0])
+        self.assertIn("backend", up[0])
+        self.assertEqual(b.calls("docker"), [])  # watchdog.cmd는 docker를 직접 부르지 않는다(빌드 없는 app-up.sh만)
         self.assertEqual(b.prom()['laptop_watchdog_container_restarts_total{app="sseobom"}'], "1")
         b.run(times=8)
         self.assertEqual(b.calls("--shutdown"), [])
-        self.assertEqual(len(b.calls("docker compose")), 2)
+        self.assertEqual(len(b.calls("app-up.sh")), 1)
         b.run()
         self.assertEqual(len(b.calls("--shutdown")), 1)
         self.assertIn("sseobom 12분 넘게 응답 없음", b.log())
         self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+
+    def test_missing_image_is_not_built_and_does_not_restart_wsl(self):
+        """써봄이 안 되는데 이미지가 없음 → 빌드하지 않고 로그 한 줄. WSL을 다시 켜도 낫지 않으므로 12분이 지나도 안 켠다"""
+        b = self.b
+        b.env["NOWSL_RETRY_EVERY"] = "5"
+        b.answer("/sseobom-main", 503)
+        b.answer("/sseobom-alt", 503)
+        b.touch("in_sseobom", "000")
+        b.touch("up_rc", "3")
+        b.run(times=3)
+        self.assertIn("sseobom 3분 응답 없음(WSL 안에서도 코드 000), 이미지 없음(fake-app:latest) → 다시 띄우지 않음. 배포가 처음 빌드함", b.log())
+        self.assertEqual(self.count("컨테이너 다시 띄움"), 0)
+        p = b.prom()
+        self.assertEqual(p['laptop_watchdog_image_missing{app="sseobom"}'], "1")
+        self.assertEqual(p['laptop_watchdog_image_missing{app="ruda"}'], "0")
+        self.assertEqual(p['laptop_watchdog_container_restarts_total{app="sseobom"}'], "0")
+        b.run(times=11)  # 14분째까지: 8·13분째에 다시 보지만 로그는 한 줄뿐, WSL은 그대로
+        self.assertEqual(len(b.calls("app-up.sh")), 3)
+        self.assertEqual(self.count("이미지 없음"), 1)
+        self.assertEqual(b.calls("--shutdown"), [])
+        b.remove("up_rc")  # 배포가 이미지를 만든 뒤: 다음 차례(18분째)에 띄운다
+        b.run(times=4)
+        self.assertEqual(self.count("컨테이너 다시 띄움"), 1)
+        self.assertEqual(b.prom()['laptop_watchdog_image_missing{app="sseobom"}'], "0")
+        b.answer("/sseobom-main", 200)
+        b.run()
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="sseobom"}'], "0")
+
+    def test_restart_failure_is_logged(self):
+        b = self.b
+        b.answer("/ruda", 503)
+        b.touch("in_ruda", "000")
+        b.touch("up_rc", "5")
+        b.run(times=3)
+        self.assertIn("ruda 3분 응답 없음(WSL 안에서도 코드 000) → 컨테이너 다시 띄우기 실패(app-up.sh 코드 5)", b.log())
+        self.assertEqual(b.prom()['laptop_watchdog_image_missing{app="ruda"}'], "0")
 
     def test_deploy_flag_pauses_and_long_deploy_keeps_pausing(self):
         b = self.b
@@ -267,7 +305,7 @@ class WatchdogTest(Base):
             b.run()
             self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "1")
         self.assertEqual(self.count("배포 중 표시 있음"), 1)
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         self.assertEqual(b.calls("/bin/true"), [])
         self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "0")
         b.deploy_flag.unlink()
@@ -307,7 +345,7 @@ class WatchdogTest(Base):
         b.run(times=4)
         self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="sseobom"}'], "0")
         self.assertEqual(b.calls("--exec curl"), [])
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         self.assertEqual(b.calls("--shutdown"), [])
 
     def test_sseobom_both_urls_down_but_fine_inside_is_relay_tangle(self):
@@ -484,7 +522,7 @@ class MyGptTest(Base):
         b.run(times=4)
         b.run("inside-check.cmd")
         self.assertEqual(b.log(), "")
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         self.assertEqual(b.calls("in/mygpt"), [])
         p = b.prom()
         self.assertFalse([k for k in p if "mygpt" in k], p)
@@ -493,6 +531,36 @@ class MyGptTest(Base):
         self.assertEqual(i['laptop_app_installed{app="mygpt"}'], "0")
         self.assertFalse([k for k in i if "mygpt" in k and "installed" not in k], i)
         self.assertEqual(i['laptop_inside_up{app="ruda",port="8100"}'], "1")
+
+    def test_folder_without_env_is_not_installed_yet(self):
+        """12-03 실제: 운영 폴더만 받은 직후(.env·이미지 없음)에 watchdog이 '응답 없음'으로 보고 다시 띄우다 빌드까지 했다"""
+        b = self.b
+        b.install_mygpt(env=False)
+        b.answer("/mygpt", 503)
+        b.touch("in_mygpt", "000")
+        b.run(times=4)
+        b.run("inside-check.cmd")
+        self.assertEqual(b.log(), "")
+        self.assertEqual(b.calls("app-up.sh"), [])
+        self.assertEqual(b.calls("in/mygpt"), [])
+        self.assertFalse([k for k in b.prom() if "mygpt" in k])
+        self.assertEqual(b.prom("inside.prom")['laptop_app_installed{app="mygpt"}'], "0")
+
+    def test_env_but_no_image_is_logged_once_and_never_built(self):
+        b = self.b
+        b.install_mygpt()
+        b.env["NOWSL_RETRY_EVERY"] = "5"
+        b.answer("/mygpt", 503)
+        b.touch("in_mygpt", "000")
+        b.touch("up_rc", "3")
+        b.run(times=9)
+        self.assertEqual(len(b.calls("app-up.sh")), 2)  # 3분째, 8분째
+        self.assertEqual(self.count("mygpt 3분 응답 없음(WSL 안에서도 코드 000), 이미지 없음(fake-app:latest)"), 1)
+        self.assertEqual(self.count("이미지 없음"), 1)
+        self.assertEqual(b.calls("--shutdown"), [])
+        p = b.prom()
+        self.assertEqual(p['laptop_watchdog_image_missing{app="mygpt"}'], "1")
+        self.assertEqual(p['laptop_watchdog_container_restarts_total{app="mygpt"}'], "0")
 
     def test_installed_and_fine(self):
         b = self.b
@@ -517,16 +585,16 @@ class MyGptTest(Base):
         b.touch("in_mygpt", "000")
         b.touch("busy", "0 0")
         b.run(times=3)
-        docker = b.calls("docker compose")
-        self.assertEqual(len(docker), 2)
-        self.assertTrue(all("/fake/mygpt" in c for c in docker))
-        self.assertIn("restart my-gpt", docker[1])
+        up = b.calls("app-up.sh")
+        self.assertEqual(len(up), 1)
+        self.assertIn("/fake/mygpt", up[0])
+        self.assertIn("my-gpt", up[0].split("/fake/mygpt")[1])
         self.assertIn("mygpt 3분 응답 없음(WSL 안에서도 코드 000) → 컨테이너 다시 띄움", b.log())
         b.run(times=11)  # 14분째까지: 12분을 넘겨도 WSL은 그대로, 8·13분째에 컨테이너만 한 번씩 더
         self.assertEqual(b.calls("--shutdown"), [])
         self.assertEqual(b.calls("busy-count.sh"), [])
-        self.assertEqual(len(b.calls("docker compose")), 6)
-        self.assertTrue(all("/fake/mygpt" in c for c in b.calls("docker compose")))
+        self.assertEqual(len(b.calls("app-up.sh")), 3)
+        self.assertTrue(all("/fake/mygpt" in c for c in b.calls("app-up.sh")))
         p = b.prom()
         self.assertEqual(p['laptop_watchdog_container_restarts_total{app="mygpt"}'], "3")
         self.assertEqual(p['laptop_watchdog_fail_streak{app="mygpt"}'], "14")
@@ -543,7 +611,7 @@ class MyGptTest(Base):
         b.answer("/mygpt", 503)
         b.run(times=13)
         self.assertEqual(b.calls("--shutdown"), [])
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         self.assertEqual(self.count("이 앱 때문에 WSL을 끄지는 않음"), 1)
         self.assertEqual(b.prom()["laptop_watchdog_waiting_busy"], "0")
 
@@ -568,7 +636,7 @@ class MyGptTest(Base):
         b.deploy_flag.unlink()
         b.pause_flag.write_text("x", encoding="ascii")
         b.run(times=3)
-        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("app-up.sh"), [])
         self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="mygpt"}'], "0")
 
 
@@ -939,6 +1007,31 @@ class StaticTest(unittest.TestCase):
                 if line.startswith("rem "):
                     break
                 self.assertTrue(line.isascii(), f"{path}: 다시 부르는 줄 위에 한글이 있음: {line}")
+
+    def test_watchdog_never_builds(self):
+        """빌드는 배포만 한다(디스크 확인·노트북 잠금을 거침). watchdog 쪽 스크립트의 compose up에는 모두 --no-build가 붙어야 한다"""
+        seen = 0
+        for path in list((LAPTOP / "watchdog").glob("*.cmd")) + list((LAPTOP / "watchdog").glob("*.sh")) \
+                + list((LAPTOP / "watchdog").glob("*.ps1")) + [LAPTOP / "inside-check.cmd"]:
+            for line in path.read_text(encoding="utf-8-sig").splitlines():
+                code = line.strip()
+                if code.startswith(("#", "rem ")):
+                    continue
+                self.assertNotRegex(code, r"compose\s+build|docker\s+build|--build\b", f"{path}: 빌드 명령: {code}")
+                if re.search(r"compose\s+up\b", code):
+                    seen += 1
+                    self.assertIn("--no-build", code, f"{path}: --no-build 없는 up: {code}")
+        self.assertEqual(seen, 1)  # app-up.sh 한 곳
+
+    def test_shell_script_tests(self):
+        """sh로 도는 시험(가짜 docker)도 여기서 같이 돌린다. sh가 없으면 건너뛴다"""
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("sh 없음")
+        for name in ("app_up_test.sh", "busy_count_test.sh"):
+            done = subprocess.run([sh, f"laptop/watchdog/tests/{name}"], cwd=REPO, capture_output=True, timeout=120)
+            out = done.stdout.decode("utf-8", "replace")
+            self.assertEqual(done.returncode, 0, f"{name}:\n{out}")
 
     def test_dashboard_json_and_metric_names(self):
         dash = json.loads((REPO / "monitor/grafana/dashboards/laptop.json").read_text(encoding="utf-8"))
