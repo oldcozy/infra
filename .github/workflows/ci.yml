@@ -24,13 +24,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: 저장소 기본 검사(셸 문법·JSON·줄바꿈)
         run: sh ci-cd/tests/repo_check.sh
-      # 32번(써봄 틀의 env를 그대로 읽는 시험)은 PyYAML이 없으면 건너뛴다 → 꼭 돌게 깔아 둔다(83개가 통과해야 전부 돈 것)
+      # 32번(써봄 틀)·39번(My GPT 틀)은 틀의 env를 그대로 읽는 시험이라 PyYAML이 없으면 건너뛴다 → 꼭 돌게 깔아 둔다(101개가 통과해야 전부 돈 것)
       - name: PyYAML
         run: python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml; }
       - name: deploy.sh 시험(가짜 앱 저장소)
         run: |
+          set -o pipefail  # tee 뒤에 가려져 시험 실패가 통과로 보이지 않게
           sh ci-cd/tests/deploy_test.sh | tee "$RUNNER_TEMP/deploy_test.out"
-          grep -q '틀 설정으로 덤프' "$RUNNER_TEMP/deploy_test.out" || { echo "::error::써봄 틀 시험(32번)이 건너뛰어졌어요(PyYAML 없음?)"; exit 1; }
+          if ! grep -q '틀 설정으로 덤프' "$RUNNER_TEMP/deploy_test.out" || ! grep -q '틀: 러너 mygpt-laptop' "$RUNNER_TEMP/deploy_test.out"; then
+            echo "::error::틀 시험(32번 써봄·39번 My GPT)이 건너뛰어졌어요(PyYAML 없음?)"; exit 1
+          fi
       - name: infra-sync.sh 시험(가짜 운영 폴더)
         run: sh ci-cd/tests/infra_sync_test.sh
       # monitor 담당의 시험(가짜 docker). 파일이 들어오기 전에는 건너뛴다
