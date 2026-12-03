@@ -3,16 +3,21 @@
 # 이 부분은 실패하거나 PowerShell이 늦게 떠도 WSL 살리기(watchdog.cmd)에 영향이 없어야 해서.
 # 써봄 scripts/server/watchdog.ps1의 3)·4)를 옮긴 것(메모리 줄 형식 그대로).
 #   1) memory.log에 메모리 한 줄(1MB 넘으면 memory.prev.log로). 커밋 90% 넘으면 watchdog.log에도(1시간에 한 번)
-#   2) 연결기가 꺼져 있으면 켠다. 배포 중 표시가 있으면(30분 안) 건드리지 않는다(배포가 연결기를 다시 켜는 중일 수 있음)
+#   2) 연결기가 꺼져 있으면 켠다. 배포 중 표시가 있으면(10분 안) 건드리지 않는다(배포가 연결기를 다시 켜는 중일 수 있음).
+#      멈춤 표시(watchdog.pause)가 있어도 켜지 않는다(사람이 손보는 중)
 #        써봄 "blog-auto 체험단 연결기": 작업 상태가 Running이 아니면 켬(써봄 watchdog과 같음)
 #        루다 "import-auto 연결기": 작업은 창을 띄우고 바로 끝나서 상태로는 알 수 없다 →
 #            run_agent.cmd 루프나 python scripts\agent.py serve 프로세스가 없으면 켬
-#   3) agents.prom(그라파나): 연결기 켜짐 여부
+#   3) 같은 연결기 python이 몇 개 떠 있는지 센다(명령줄을 읽어야 해서 cmd가 아니라 여기서). 2개 이상이면 watchdog.log에 한 줄
+#      (1시간에 한 번). 숫자만 낸다. 정리(끄기)는 하지 않는다
+#   4) agents.prom(그라파나): 연결기 켜짐 여부, 연결기 python 수
 # %LOCALAPPDATA%\infra-watchdog·textfile 폴더의 자기 파일 말고는 지우거나 옮기지 않는다.
 param(
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'infra-watchdog'),
     [string]$MetricsDir = 'C:\ProgramData\infra-metrics',
     [string]$DeployFlag = 'C:\ProgramData\infra-deploy\deploying',
+    [string]$PauseFlag = 'C:\ProgramData\infra-deploy\watchdog.pause',
+    [int]$DeployMaxPauseMin = 10,   # config.cmd의 DEPLOY_MAX_PAUSE와 같게
     [string]$SseobomTask = 'blog-auto 체험단 연결기',
     [string]$RudaTask = 'import-auto 연결기',
     [switch]$NoStart   # 시험용: 켜지 않고 상태만 기록
@@ -72,8 +77,9 @@ try { Write-MemoryLine $procs } catch { Say ("메모리 기록 실패: {0}" -f $
 $deploying = $false
 if (Test-Path $DeployFlag) {
     $age = (Get-Date) - (Get-Item $DeployFlag).LastWriteTime
-    $deploying = $age -lt (New-TimeSpan -Minutes 30)
+    $deploying = $age -lt (New-TimeSpan -Minutes $DeployMaxPauseMin)
 }
+$paused = Test-Path $PauseFlag
 
 function Test-SseobomAgent {
     $t = Get-ScheduledTask -TaskName $SseobomTask -ErrorAction SilentlyContinue
@@ -95,13 +101,37 @@ foreach ($a in @(
     try {
         $running = & $a.Test
         if ($null -eq $running) { continue }
-        if (-not $running -and -not $deploying -and -not $NoStart) {
+        if (-not $running -and -not $deploying -and -not $paused -and -not $NoStart) {
             Say ("{0} 연결기 꺼져 있음 → 켬({1})" -f $a.App, $a.Task)
             Start-ScheduledTask -TaskName $a.Task
         }
         $state[$a.App] = [int]$running
     } catch { Say ("{0} 연결기 확인 실패: {1}" -f $a.App, $_.Exception.Message) }
 }
+
+# ---- 같은 연결기 python 수 ----
+# 명령줄로 고른다. 루다: scripts\agent.py serve, 써봄: trial_agent.py serve.
+# venv·py 실행기는 진짜 python을 자식으로 하나 더 띄우므로(연결기 하나에 프로세스 둘), 부모도 같은 연결기인 것은 세지 않는다.
+$counts = @{}
+try {
+    $py = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%' OR Name = 'py.exe'" -ErrorAction Stop)
+    foreach ($a in @(
+            @{ App = 'ruda'; Like = '*scripts\agent.py*' },
+            @{ App = 'sseobom'; Like = '*trial_agent.py*' })) {
+        $m = @($py | Where-Object { $_.CommandLine -like $a.Like -and $_.CommandLine -match '(^|\s)serve(\s|$)' })
+        $ids = @($m | ForEach-Object { $_.ProcessId })
+        $roots = @($m | Where-Object { $ids -notcontains $_.ParentProcessId })
+        $counts[$a.App] = $roots.Count
+        if ($roots.Count -ge 2) {
+            $warn = Join-Path $StateDir ("agents-dup-{0}.warn" -f $a.App)
+            $last = Get-Content $warn -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $last -or ((Get-Date) - [datetime]$last -gt (New-TimeSpan -Hours 1))) {
+                Set-Content -Path $warn -Value (Get-Date -Format 's') -Encoding utf8
+                Say ("{0} 연결기 겹침: python {1}개(PID {2}) - 지금은 기록만 함" -f $a.App, $roots.Count, (($roots | ForEach-Object { $_.ProcessId }) -join ', '))
+            }
+        }
+    }
+} catch { Say ("연결기 프로세스 수 세기 실패: {0}" -f $_.Exception.Message) }
 
 # ---- agents.prom ----
 try {
@@ -113,6 +143,9 @@ try {
     [void]$sb.Append("# HELP laptop_agent_deploy_paused 1 if connector starts were skipped because a deploy is running.`n")
     [void]$sb.Append("# TYPE laptop_agent_deploy_paused gauge`n")
     [void]$sb.Append(("laptop_agent_deploy_paused {0}`n" -f [int]$deploying))
+    [void]$sb.Append("# HELP laptop_agent_processes Connector python processes found by command line (1 is normal, 2 or more = overlap). No sample if they could not be counted.`n")
+    [void]$sb.Append("# TYPE laptop_agent_processes gauge`n")
+    foreach ($k in $counts.Keys) { [void]$sb.Append(("laptop_agent_processes{{app=""{0}""}} {1}`n" -f $k, $counts[$k])) }
     $tmp = Join-Path $MetricsDir 'agents.prom.tmp'
     [IO.File]::WriteAllText($tmp, $sb.ToString(), (New-Object System.Text.UTF8Encoding $false))
     Move-Item -Force -Path $tmp -Destination (Join-Path $MetricsDir 'agents.prom')

@@ -33,7 +33,16 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 고침(12-02): `busy-count.sh` 써봄은 `python -m app.ops busy`(backend, 안 되면 worker) 먼저, 숫자 줄이 없으면 SQL. SQL의 `trial_executions`는 `('starting','running')`(옛 `'applying'`은 없는 값). 출력 약속 그대로.
 - [x] 고침(12-02): `install-tasks.cmd`·`install-exporter.cmd`가 끝날 때(성공·실패 모두) 코드페이지를 되돌림. 스케줄러가 숨겨 돌리는 `watchdog.cmd`·`inside-check.cmd`는 그대로.
 - [ ] 위 세 가지는 이 PC 시험만 했다(가짜 `wsl`·가짜 docker·로컬 HTTP). 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝).
-- [ ] 넣을 것(사용자 바람, 승인 전): Aside 꺼짐 → 다시 켜기, 연결기 겹침 → 숫자 내기·정리. `docs/HANDOFF.md` 참고.
+- [x] 보강(12-03, 12-02~03에 겪은 일): 자세한 규칙·기준·근거는 `laptop/watchdog/README.md`.
+  - 디스크 남은 공간(C 15GB·D 30GB 아래면 로그 1시간 1번, `host.prom`의 `laptop_disk_*`). `dir`로 재고 안 되면 WSL `df`, 못 재면 "못 잼"이 지표에 남음.
+  - WSL이 꺼져 있으면(켜지 않고 묻는 확인 `wsl -l --running -q`) 배포 표시가 있어도 켬. 배포 표시 무시 기준 30분 → 10분.
+  - WSL을 못 켜면 되풀이 간격을 늘림(1·2·5·10·30분, 꺼진 WSL에는 `--shutdown` 안 함). 멈춤 표시 파일 `C:\ProgramData\infra-deploy\watchdog.pause`.
+  - 연결기 PID 살아 있음(`laptop_agent_pid_alive`), 연결기 python 수(`laptop_agent_processes`, 겹침은 로그만), Aside 프로세스 수(`laptop_aside_processes`). 자동 켜기는 Aside만 넣었고 기본은 끔(`ASIDE_AUTOSTART=0`). 연결기 자동 조치는 규칙 초안만.
+  - 첫 실패 로그에 curl 끝 코드·걸린 시간·같은 때 WSL 안 응답(1분짜리 깜빡임 원인 가리기). 기준 3분은 그대로.
+  - 고침: 한국어 Windows의 새 콘솔에서 `.cmd`의 한글 주석 조각이 명령으로 읽히던 것(12-03 이전 파일도 같은 증상) → 65001로 바꾼 뒤 자기 자신을 새 cmd로 다시 부름. `wsl.exe`의 음수 끝 코드를 성공으로 보던 것.
+  - 시험 도구를 `laptop/watchdog/tests/`에 넣음(`test_watchdog.py` 36개, `busy_count_test.sh` 8개 통과). 대시보드에 "노트북 바탕" 줄.
+- [ ] 위 보강은 이 PC 시험만 했다. 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝 "실제 노트북에서 확인").
+- [ ] 아직: 연결기 자동 조치(PID 죽음·안 붙음·겹침 정리)는 며칠 숫자를 본 뒤 사용자 승인으로. 앱 쪽 연결 상태 주소(`RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`)가 생기면 `config.cmd`에 채움. Aside 자동 켜기는 숨김 실행에서 창이 보이게 뜨는지 노트북에서 본 뒤 켬.
 - [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
 
 ## 끝났다고 볼 증거

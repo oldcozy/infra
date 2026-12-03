@@ -1,12 +1,20 @@
 @echo off
+if not "%~1"=="--utf8" (
+    chcp 65001 >nul
+    cmd.exe /d /c ""%~f0" --utf8"
+    exit /b
+)
+setlocal EnableExtensions EnableDelayedExpansion
+rem 위의 여섯 줄: 코드페이지를 65001(UTF-8)로 바꾼 뒤 이 파일을 새 cmd로 다시 부른다. 그 위에는 한글을 두지 않는다.
+rem   한국어 Windows(949)에서 시작한 cmd는 중간에 chcp 65001을 해도 한글이 든 줄을 잘못 끊어 읽어, 주석 조각을 명령으로 돌린다
+rem   (12-03 새 콘솔에서 확인. 작업 스케줄러는 매번 새 콘솔이다). 65001인 콘솔에서 새로 뜬 cmd는 제대로 읽는다.
 rem 노트북 안쪽 확인: Windows에서 앱 health를 불러 windows_exporter textfile(inside.prom)로 남긴다.
 rem 작업 스케줄러 "infra 안쪽 확인"이 1분마다 실행. 주소는 config.cmd(연결기가 쓰는 길, watchdog과 같은 기준).
 rem   루다: 127.0.0.1:8100 하나.  써봄: Tailscale 주소(첫째) + 127.0.0.1:8000(둘째)
 rem   laptop_inside_up             앱마다 하나. 주소 중 하나라도 200이면 1(watchdog이 정상으로 보는 기준)
+rem   laptop_inside_path_duration_seconds·laptop_inside_path_curl_exit  주소마다 걸린 시간·curl 끝 코드(1분짜리 깜빡임의 원인을 가리려고)
 rem   laptop_inside_path_up        주소마다 하나(path="main" 첫째 / "alt" 둘째, target=주소의 호스트:포트). 어느 길이 응답했는지 본다
 rem 2026-12-01 장애(Windows→127.0.0.1:8100만 응답 없음)는 바깥에서 안 보여서 여기서 잰다. 고치지는 않는다(watchdog이 한다).
-setlocal EnableExtensions EnableDelayedExpansion
-chcp 65001 >nul
 call "%~dp0config.cmd"
 if not exist "%METRICS_DIR%" mkdir "%METRICS_DIR%"
 
@@ -35,6 +43,14 @@ call :emit_path up sseobom SSEOBOM UP
 >> "%TMPF%" echo # TYPE laptop_inside_path_http_status gauge
 call :emit_path http_status ruda RUDA CODE
 call :emit_path http_status sseobom SSEOBOM CODE
+>> "%TMPF%" echo # HELP laptop_inside_path_duration_seconds Time this one health request took (timeout 10s).
+>> "%TMPF%" echo # TYPE laptop_inside_path_duration_seconds gauge
+call :emit_path duration_seconds ruda RUDA SECS
+call :emit_path duration_seconds sseobom SSEOBOM SECS
+>> "%TMPF%" echo # HELP laptop_inside_path_curl_exit curl exit code of this one health request (0 ok, 7 refused, 28 timeout, 52 empty reply, 56 reset).
+>> "%TMPF%" echo # TYPE laptop_inside_path_curl_exit gauge
+call :emit_path curl_exit ruda RUDA RC
+call :emit_path curl_exit sseobom SSEOBOM RC
 move /y "%TMPF%" "%METRICS_DIR%\inside.prom" >nul
 exit /b 0
 
@@ -56,20 +72,25 @@ if "!%~1_MAIN_UP!"=="0" if "!%~1_ALT_UP!"=="1" (
 )
 exit /b 0
 
-rem %1 = 지표 이름 끝(up/http_status), %2 = app 라벨, %3 = 설정 앞이름, %4 = 값 종류(UP/CODE)
+rem %1 = 지표 이름 끝(up/http_status/duration_seconds/curl_exit), %2 = app 라벨, %3 = 설정 앞이름, %4 = 값 종류(UP/CODE/SECS/RC)
 :emit_path
 >> "%TMPF%" echo laptop_inside_path_%~1{app="%~2",path="main",target="!%~3_MAIN_T!"} !%~3_MAIN_%~4!
 if defined %~3_ALT_T >> "%TMPF%" echo laptop_inside_path_%~1{app="%~2",path="alt",target="!%~3_ALT_T!"} !%~3_ALT_%~4!
 exit /b 0
 
-rem %1 = 변수 앞이름, %2 = 주소. 결과: <앞이름>_UP(0/1), _CODE(0=응답 없음), _SECS, _T(주소의 호스트:포트)
+rem %1 = 변수 앞이름, %2 = 주소. 결과: <앞이름>_UP(0/1), _CODE(0=응답 없음), _SECS, _RC(curl 끝 코드), _T(주소의 호스트:포트)
 :probe
 set "P_CODE=000"
 set "P_SECS=10"
-for /f "tokens=1,2" %%a in ('curl.exe -s -o nul -m 10 -w "%%{http_code} %%{time_total}" "%~2" 2^>nul') do (
+rem 임시 파일로 받는다: curl 끝 코드(0 정상, 7 연결 거부, 28 시간 초과, 52 빈 응답, 56 받다 끊김)도 같이 남기려고
+set "PF=%METRICS_DIR%\inside-curl.tmp"
+curl.exe -s -o nul -m 10 -w "%%{http_code} %%{time_total}" "%~2" > "%PF%" 2>nul
+set "P_RC=!errorlevel!"
+for /f "usebackq tokens=1,2" %%a in ("%PF%") do (
     set "P_CODE=%%a"
     set "P_SECS=%%b"
 )
+del "%PF%" >nul 2>&1
 rem "000" → 0 으로(앞의 0 때문에 8진수로 읽히지 않게 문자열로 비교)
 if "!P_CODE!"=="000" set "P_CODE=0"
 set "P_UP=0"
@@ -77,6 +98,7 @@ if "!P_CODE!"=="200" set "P_UP=1"
 set "%~1_UP=!P_UP!"
 set "%~1_CODE=!P_CODE!"
 set "%~1_SECS=!P_SECS!"
+set "%~1_RC=!P_RC!"
 rem http://호스트:포트/길 → 호스트:포트
 for /f "tokens=2 delims=/" %%t in ("%~2") do set "%~1_T=%%t"
 exit /b 0
