@@ -5,7 +5,7 @@ rem   list_broken  있으면 배포판 목록을 못 읽는 것처럼(이름 대
 rem   start_mode   /bin/true(응답 확인·켜기)의 결과: ok(기본) / fail(오류로 바로 끝남, E_FAIL) / hang(30초 굳음)
 rem   hang_once    있으면 /bin/true가 한 번만 굳는다(파일을 지우고 30초 기다림)
 rem   busy         busy-count.sh 출력(기본 "0 0")
-rem   in_ruda, in_sseobom   WSL 안 health 코드(주소에 in/ruda·in/sseobom이 들어 있을 때. 기본 200)
+rem   in_ruda, in_sseobom, in_mygpt   WSL 안 health 코드(주소에 in/ruda·in/sseobom·in/mygpt가 들어 있을 때. 기본 200)
 rem   df_free      df가 내는 남은 바이트(없으면 df 실패)
 setlocal EnableExtensions
 >> "%FAKE_DIR%\calls.log" echo %*
@@ -62,6 +62,7 @@ exit /b 0
 set "F=in_other"
 echo %* | findstr /c:"in/ruda" >nul && set "F=in_ruda"
 echo %* | findstr /c:"in/sseobom" >nul && set "F=in_sseobom"
+echo %* | findstr /c:"in/mygpt" >nul && set "F=in_mygpt"
 if exist "%FAKE_DIR%\%F%" (type "%FAKE_DIR%\%F%") else (echo 200)
 exit /b 0
 

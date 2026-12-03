@@ -77,6 +77,11 @@ class Box:
             SSEOBOM_HEALTH_ALT=base + "/sseobom-alt",
             SSEOBOM_HEALTH_WSL="http://in/sseobom",
             SSEOBOM_DIR="/fake/sseobom",
+            # My GPT: 기본은 "아직 설치 전"(운영 폴더 없음). 설치된 경우는 install_mygpt()로 폴더를 만든다
+            MYGPT_HEALTH=base + "/mygpt",
+            MYGPT_HEALTH_WSL="http://in/mygpt",
+            MYGPT_DIR="/fake/mygpt",
+            MYGPT_WIN_DIR=str(self.tmp / "my-gpt"),
             # 느린 PC(GitHub 러너)에서 가짜 wsl이 늦게 끝나도 "응답 없음"으로 보지 않게 넉넉히 둔다
             WSL_PING_SEC="8",
             WSL_START_SEC="8",
@@ -118,6 +123,9 @@ class Box:
 
     def answer(self, path, status, body="ok"):
         self.server.answers[path] = (status, body)
+
+    def install_mygpt(self):
+        (self.tmp / "my-gpt").mkdir()
 
     def flag(self, minutes):
         """배포 표시 파일을 만들고 시각을 '기준 + minutes분'으로 둔다(cmd는 분까지만 본다)."""
@@ -464,6 +472,104 @@ class WatchdogTest(Base):
         for line in b.log().splitlines():
             # 날짜 꼴은 Windows 언어마다 다르다(한국어 "2026-12-03", 영어 "Wed 12/03/2026") → 시각만 본다
             self.assertRegex(line, r"^\S.*? \d\d:\d\d:\d\d \S")
+
+
+class MyGptTest(Base):
+    """세 번째 앱 My GPT: 설치 전에는 조용히 건너뛰고, 안 될 때는 그 컨테이너만 다시 띄우며 WSL은 끄지 않는다"""
+
+    def test_not_installed_is_skipped_quietly(self):
+        b = self.b
+        b.answer("/mygpt", 503)
+        b.touch("in_mygpt", "000")
+        b.run(times=4)
+        b.run("inside-check.cmd")
+        self.assertEqual(b.log(), "")
+        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("in/mygpt"), [])
+        p = b.prom()
+        self.assertFalse([k for k in p if "mygpt" in k], p)
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        i = b.prom("inside.prom")
+        self.assertEqual(i['laptop_app_installed{app="mygpt"}'], "0")
+        self.assertFalse([k for k in i if "mygpt" in k and "installed" not in k], i)
+        self.assertEqual(i['laptop_inside_up{app="ruda",port="8100"}'], "1")
+
+    def test_installed_and_fine(self):
+        b = self.b
+        b.install_mygpt()
+        b.run(times=2)
+        b.run("inside-check.cmd")
+        self.assertEqual(b.log(), "")
+        p = b.prom()
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="mygpt"}'], "0")
+        self.assertEqual(p['laptop_watchdog_container_restarts_total{app="mygpt"}'], "0")
+        i = b.prom("inside.prom")
+        self.assertEqual(i['laptop_app_installed{app="mygpt"}'], "1")
+        self.assertEqual(i['laptop_inside_up{app="mygpt",port="8200"}'], "1")
+        port = b.server.server_address[1]
+        self.assertEqual(i[f'laptop_inside_path_up{{app="mygpt",path="main",target="127.0.0.1:{port}"}}'], "1")
+
+    def test_down_restarts_only_its_container_and_never_wsl(self):
+        b = self.b
+        b.install_mygpt()
+        b.env["NOWSL_RETRY_EVERY"] = "5"
+        b.answer("/mygpt", 503)
+        b.touch("in_mygpt", "000")
+        b.touch("busy", "0 0")
+        b.run(times=3)
+        docker = b.calls("docker compose")
+        self.assertEqual(len(docker), 2)
+        self.assertTrue(all("/fake/mygpt" in c for c in docker))
+        self.assertIn("restart my-gpt", docker[1])
+        self.assertIn("mygpt 3분 응답 없음(WSL 안에서도 코드 000) → 컨테이너 다시 띄움", b.log())
+        b.run(times=11)  # 14분째까지: 12분을 넘겨도 WSL은 그대로, 8·13분째에 컨테이너만 한 번씩 더
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("busy-count.sh"), [])
+        self.assertEqual(len(b.calls("docker compose")), 6)
+        self.assertTrue(all("/fake/mygpt" in c for c in b.calls("docker compose")))
+        p = b.prom()
+        self.assertEqual(p['laptop_watchdog_container_restarts_total{app="mygpt"}'], "3")
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="mygpt"}'], "14")
+        self.assertEqual(p["laptop_watchdog_wsl_restarts_total"], "0")
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        b.answer("/mygpt", 200)
+        b.run()
+        self.assertIn("mygpt 응답 돌아옴(14분 만에)", b.log())
+
+    def test_relay_tangle_on_mygpt_alone_does_not_restart_wsl(self):
+        """My GPT만 Windows에서 안 보이고 WSL 안에서는 응답 → 루다·써봄은 멀쩡하므로 WSL을 끄지 않는다"""
+        b = self.b
+        b.install_mygpt()
+        b.answer("/mygpt", 503)
+        b.run(times=13)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(self.count("이 앱 때문에 WSL을 끄지는 않음"), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_waiting_busy"], "0")
+
+    def test_ruda_relay_tangle_still_restarts_wsl_with_mygpt_installed(self):
+        b = self.b
+        b.install_mygpt()
+        b.answer("/ruda", 503)
+        b.answer("/mygpt", 503)
+        b.run(times=3)
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertIn("WSL 다시 켬: ruda Windows 쪽 중계 꼬임 3분", b.log())
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="mygpt"}'], "0")  # 다시 켠 뒤 처음부터 셈
+
+    def test_deploy_flag_and_pause_also_cover_mygpt(self):
+        b = self.b
+        b.install_mygpt()
+        b.answer("/mygpt", 503)
+        b.touch("in_mygpt", "000")
+        for minute in range(4):
+            b.flag(minute)
+            b.run()
+        b.deploy_flag.unlink()
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run(times=3)
+        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="mygpt"}'], "0")
 
 
 class HostCheckTest(Base):
@@ -843,7 +949,7 @@ class StaticTest(unittest.TestCase):
             "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1"))
         for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
             self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
-        for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_agent_pid_alive",
+        for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_app_installed", "laptop_agent_pid_alive",
                      "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused"):
             self.assertIn(name, exprs, f"대시보드에 {name} 패널이 없음")
 

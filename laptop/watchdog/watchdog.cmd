@@ -20,6 +20,7 @@ rem      켜려 했는데 못 켰으면 같은 시도를 되풀이하지 않고 
 rem   4) 앱마다 Windows에서 health 확인(연결기가 쓰는 길), 연속 실패를 분으로 센다
 rem        루다: 127.0.0.1:8100 하나. 써봄: Tailscale 주소 먼저, 그다음 127.0.0.1:8000. 하나라도 200이면 정상
 rem        (써봄 127.0.0.1:8000은 Aside가 일하는 동안 거부되는 일이 있어, 그것만 보면 멀쩡한데 WSL을 끄게 된다)
+rem        My GPT: 127.0.0.1:8200 하나. 운영 폴더가 없으면(설치 전) 건너뛴다. 안 되면 그 컨테이너만 다시 띄우고 **WSL은 끄지 않는다**
 rem        1분 → 기록만(curl 오류 코드·걸린 시간·WSL 안에서의 응답을 남겨 깜빡임의 원인을 가린다)
 rem        3분 → WSL 안의 127.0.0.1 포트가 응답하면 Windows 중계 꼬임(12-01 장애) → WSL 다시 켜기로
 rem              WSL 안에서도 응답 없으면 그 앱 컨테이너만 다시 띄움(docker compose up -d, restart)
@@ -41,7 +42,7 @@ del /q "%STATE_DIR%\wsl-*.ok*" >nul 2>&1
 for %%f in ("%LOG%") do if %%~zf GTR 1048576 move /y "%LOG%" "%STATE_DIR%\watchdog.prev.log" >nul
 
 rem ---- 상태 읽기(파일 하나에 숫자 하나) ----
-set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal"
+set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal mygpt_fails mygpt_relay mygpt_ctr mygpt_alt mygpt_failtotal"
 for %%v in (%STATE_VARS%) do call :load %%v
 rem 지난 회차에 본 표시 파일 시각(글자 그대로 비교만 하므로 날짜 형식·언어와 상관없음)
 set "deploy_mtime="
@@ -55,6 +56,13 @@ set "WSL_OK=1"
 rem WSL_STATE: 1 켜져 있음 / 0 꺼져 있음 / -1 모름(못 물어봄)
 set "WSL_STATE=-1"
 set "NEED_WSL="
+rem My GPT 운영 폴더가 없으면(아직 설치 전) 그 앱은 없는 것으로 본다: 확인·로그·지표를 모두 건너뛴다
+set "mygpt_absent=0"
+if defined MYGPT_WIN_DIR if not exist "%MYGPT_WIN_DIR%\" set "mygpt_absent=1"
+if "!mygpt_absent!"=="1" (
+    set "mygpt_fails=0"
+    set "mygpt_relay=0"
+)
 
 rem ---- 0) 멈춤 표시가 있으면 아무것도 하지 않음 ----
 if exist "%PAUSE_FLAG%" (
@@ -69,6 +77,8 @@ if exist "%PAUSE_FLAG%" (
     set "ruda_relay=0"
     set "sseobom_fails=0"
     set "sseobom_relay=0"
+    set "mygpt_fails=0"
+    set "mygpt_relay=0"
     set "busy_wait=0"
     goto finish
 )
@@ -101,6 +111,7 @@ if exist "%DEPLOY_FLAG%" (
         set "DEPLOY_PAUSED=1"
         set "ruda_fails=0"
         set "sseobom_fails=0"
+        set "mygpt_fails=0"
         set "busy_wait=0"
         goto finish
     )
@@ -160,6 +171,7 @@ set "wsl_wait=0"
 rem ---- 4) 앱 health ----
 call :check_app ruda RUDA
 call :check_app sseobom SSEOBOM
+if "!mygpt_absent!"=="0" call :check_app mygpt MYGPT
 
 rem ---- 5) WSL 다시 켜기(진행 중 작업 기다림) ----
 if not defined NEED_WSL (
@@ -191,7 +203,8 @@ call :restart_wsl "!WHY!"
 goto finish
 
 rem =====================================================================
-rem %1 = 이름(ruda/sseobom, 상태 변수 앞이름), %2 = 설정 앞이름(RUDA/SSEOBOM)
+rem %1 = 이름(ruda/sseobom/mygpt, 상태 변수 앞이름), %2 = 설정 앞이름(RUDA/SSEOBOM/MYGPT)
+rem <설정 앞이름>_NO_WSL_RESTART=1인 앱(My GPT)은 컨테이너만 다시 띄우고 WSL 다시 켜기(NEED_WSL)를 청하지 않는다
 rem 첫째 주소(_HEALTH), 안 되면 둘째 주소(_HEALTH_ALT, 비면 안 봄). 하나라도 200이면 정상(실패로 세지 않음).
 rem <이름>_alt = 지난 회차에 첫째는 실패하고 둘째만 응답했는지(1/0). 로그를 바뀔 때만 남기려고 둔다
 :check_app
@@ -202,6 +215,7 @@ set "INURL=!%~2_HEALTH_WSL!"
 if not defined INURL set "INURL=!URL!"
 set "ADIR=!%~2_DIR!"
 set "ASVC=!%~2_SERVICE!"
+set "NOWSL=!%~2_NO_WSL_RESTART!"
 call :curl_code "%URL%"
 if "!C_CODE!"=="200" (
     set "%A%_alt=0"
@@ -232,19 +246,31 @@ if !F!==1 (
     call :in_code 5
     call :log "%A% 응답 없음(Windows→!TRIED! / 같은 때 WSL 안 코드 !IN!) - 지켜봄"
 )
-if !F!==%RESTART_AFTER% (
+rem 조치하는 회차: RESTART_AFTER분째. WSL을 다시 켜지 않는 앱은 그 뒤에도 NOWSL_RETRY_EVERY분마다 한 번 더
+set "DO=0"
+if !F!==%RESTART_AFTER% set "DO=1"
+if "!NOWSL!"=="1" if !F! GTR %RESTART_AFTER% (
+    set /a R=^(F-%RESTART_AFTER%^) %% %NOWSL_RETRY_EVERY%
+    if !R!==0 set "DO=1"
+)
+if "!DO!"=="1" (
     rem WSL 안에서 그 앱의 127.0.0.1 포트를 불러 본다. 응답하면 앱은 살아 있고 Windows 쪽 중계만 꼬인 것
     call :in_code 10
     if "!IN!"=="200" (
-        set "%A%_relay=1"
-        call :log "%A% %RESTART_AFTER%분 응답 없음, WSL 안에서는 응답함 → Windows 중계 꼬임으로 봄(12-01과 같음)"
+        if "!NOWSL!"=="1" (
+            call :log "%A% !F!분 응답 없음, WSL 안에서는 응답함 → Windows 중계 꼬임으로 보이지만 이 앱 때문에 WSL을 끄지는 않음(루다·써봄을 함께 끊으므로). 직접 확인해 주세요"
+        ) else (
+            set "%A%_relay=1"
+            call :log "%A% %RESTART_AFTER%분 응답 없음, WSL 안에서는 응답함 → Windows 중계 꼬임으로 봄(12-01과 같음)"
+        )
     ) else (
-        call :log "%A% %RESTART_AFTER%분 응답 없음(WSL 안에서도 코드 !IN!) → 컨테이너 다시 띄움"
+        call :log "%A% !F!분 응답 없음(WSL 안에서도 코드 !IN!) → 컨테이너 다시 띄움"
         call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%ADIR%" --exec timeout 180 docker compose up -d >nul 2>&1
         call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%ADIR%" --exec timeout 180 docker compose restart %ASVC% >nul 2>&1
         set /a %A%_ctr+=1
     )
 )
+if "!NOWSL!"=="1" exit /b 0
 if "!%A%_relay!"=="1" if !F! GEQ %RESTART_AFTER% (
     set "NEED_WSL=%A% Windows 쪽 중계 꼬임 !F!분"
     exit /b 0
@@ -287,6 +313,8 @@ set "ruda_fails=0"
 set "ruda_relay=0"
 set "sseobom_fails=0"
 set "sseobom_relay=0"
+set "mygpt_fails=0"
+set "mygpt_relay=0"
 if "!BG_OK!"=="0" (
     call :up_failed "다시 켠 WSL이 응답 없음"
     exit /b 0
@@ -390,14 +418,17 @@ set "TMPF=%METRICS_DIR%\watchdog.prom.tmp"
 >> "%TMPF%" echo # TYPE laptop_watchdog_container_restarts_total counter
 >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="ruda"} !ruda_ctr!
 >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="sseobom"} !sseobom_ctr!
+if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_container_restarts_total{app="mygpt"} !mygpt_ctr!
 >> "%TMPF%" echo # HELP laptop_watchdog_fail_streak Consecutive failed health checks from Windows (minutes).
 >> "%TMPF%" echo # TYPE laptop_watchdog_fail_streak gauge
 >> "%TMPF%" echo laptop_watchdog_fail_streak{app="ruda"} !ruda_fails!
 >> "%TMPF%" echo laptop_watchdog_fail_streak{app="sseobom"} !sseobom_fails!
+if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_fail_streak{app="mygpt"} !mygpt_fails!
 >> "%TMPF%" echo # HELP laptop_watchdog_health_fails_total Failed health checks from Windows, all runs added up (short blips included).
 >> "%TMPF%" echo # TYPE laptop_watchdog_health_fails_total counter
 >> "%TMPF%" echo laptop_watchdog_health_fails_total{app="ruda"} !ruda_failtotal!
 >> "%TMPF%" echo laptop_watchdog_health_fails_total{app="sseobom"} !sseobom_failtotal!
+if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_health_fails_total{app="mygpt"} !mygpt_failtotal!
 >> "%TMPF%" echo # HELP laptop_watchdog_wsl_ok 1 if WSL answered on the last run, 0 if not, -1 if not checked (paused).
 >> "%TMPF%" echo # TYPE laptop_watchdog_wsl_ok gauge
 >> "%TMPF%" echo laptop_watchdog_wsl_ok !WSL_OK!

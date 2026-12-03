@@ -42,11 +42,25 @@ if not defined SSEOBOM_HEALTH_WSL set "SSEOBOM_HEALTH_WSL=http://127.0.0.1:8000/
 if not defined SSEOBOM_DIR set "SSEOBOM_DIR=/mnt/d/prod/app"
 if not defined SSEOBOM_SERVICE set "SSEOBOM_SERVICE=backend"
 
+rem My GPT(my-gpt): 세 번째 앱(12-03 넣음. 노트북에는 아직 없음). 연결기·진행 중 작업 개념이 없다. 주소 하나
+rem   MYGPT_WIN_DIR        운영 폴더(Windows에서 본 경로). **이 폴더가 없으면 아직 설치 전으로 보고 조용히 건너뛴다**(확인·로그·지표 없음)
+rem   MYGPT_NO_WSL_RESTART 1이면 이 앱이 안 될 때 그 컨테이너만 다시 띄운다. WSL 다시 켜기(중계 꼬임 3분·12분) 판단에는 넣지 않는다
+rem                        (wsl --shutdown은 루다·써봄을 함께 끊는다. My GPT 하나 때문에 둘을 끊지 않는다)
+rem   코덱스 로그인 풀림·한도 소진은 health에 안 나타난다(다시 띄워도 안 낫는 상태라 앱이 일부러 뺐다) → watchdog은 모른다
+if not defined MYGPT_HEALTH set "MYGPT_HEALTH=http://127.0.0.1:8200/health"
+if not defined MYGPT_HEALTH_WSL set "MYGPT_HEALTH_WSL=http://127.0.0.1:8200/health"
+if not defined MYGPT_DIR set "MYGPT_DIR=/mnt/d/prod/my-gpt"
+if not defined MYGPT_WIN_DIR set "MYGPT_WIN_DIR=D:\prod\my-gpt"
+if not defined MYGPT_SERVICE set "MYGPT_SERVICE=my-gpt"
+if not defined MYGPT_NO_WSL_RESTART set "MYGPT_NO_WSL_RESTART=1"
+
 rem watchdog 기준(1분마다 돈다고 보고 '연속 실패 횟수 = 분')
 rem   RESTART_AFTER분 실패(주소가 둘이면 둘 다 실패) → 그 앱 컨테이너 다시 띄움(WSL 안에서는 응답하면 Windows 중계 꼬임으로 보고 WSL 다시 켜기로)
 rem   WSL_AFTER분 실패 → WSL 다시 켬. 진행 중 작업이 있으면 BUSY_MAX_WAIT분까지 기다림
 if not defined RESTART_AFTER set "RESTART_AFTER=3"
 if not defined WSL_AFTER set "WSL_AFTER=12"
+rem WSL을 다시 켜지 않는 앱(<앱>_NO_WSL_RESTART=1)은 RESTART_AFTER분에 컨테이너를 다시 띄운 뒤에도 안 되면 이 분마다 한 번 더 띄운다
+if not defined NOWSL_RETRY_EVERY set "NOWSL_RETRY_EVERY=30"
 if not defined BUSY_MAX_WAIT set "BUSY_MAX_WAIT=30"
 rem 배포 표시 시각이 이 분 넘게 그대로면 무시. 살아 있는 배포는 60초마다 새로 고치므로(deploy.sh DEPLOY_FLAG_TOUCH_SEC) 10분이면 열 번 놓친 것
 if not defined DEPLOY_MAX_PAUSE set "DEPLOY_MAX_PAUSE=10"
