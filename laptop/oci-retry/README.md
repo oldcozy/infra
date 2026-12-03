@@ -26,6 +26,7 @@ OCI 무료 ARM 서버(`infra-monitor`)는 도쿄에서 계속 "Out of capacity"�
 키 내용은 채팅·메일에 붙이지 않는다.
 
 ### 2. infra 받기
+`main`에 push하면 자동으로 받아진다(`ci-cd/RUNNER.md` 11번, 러너 등록 뒤). 손으로 받을 때만:
 ```
 cd /d D:\prod\infra && git pull
 ```
@@ -67,5 +68,5 @@ wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
 ## 알아 둘 것
 - `wsl --shutdown`(watchdog)이나 재부팅 뒤에도 타이머는 WSL이 켜지면 2분 뒤부터 다시 돈다.
 - 무료 한도 근거: Oracle 문서 "Always Free Resources"(2026-12-02 확인) — A1은 월 1,500 OCPU시간·9,000GB시간 = 2 OCPU/12GB, 홈 지역에서만.
-- 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 9개 통과(2026-12-02, 회사 PC).
+- 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 14개 통과(2026-12-03. CI에서도 돈다).
 - 실제 노트북: 2026-12-02 14:22 사용자가 3·4단계를 돌려 타이머가 걸렸고 첫 시도 기록이 `자리 없음: 2 OCPU / 12GB (AP-TOKYO-1-AD-1)`로 나왔다(WSL 파이썬 3.14, oci 2.193.0). 만들어지는 경우는 아직 못 봤다.

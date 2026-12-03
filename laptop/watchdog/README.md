@@ -14,7 +14,8 @@
 | `tests/` | 이 PC에서 돌리는 시험(가짜 `wsl`·`tasklist`, 로컬 HTTP) | 손으로 |
 
 중요한 부분(WSL 살리기)은 cmd + `curl.exe`로 썼다(노트북 PowerShell이 잘 안 켜질 때도 돌게). 프로세스 명령줄·메모리를 읽는 부분만 PowerShell로 나눴다. 이쪽이 실패해도 WSL 살리기에는 영향이 없다.
-`host-check.cmd`는 작업 스케줄러에 따로 등록하지 않는다(`git pull`만 하면 적용되게 watchdog이 부른다). watchdog이 저장·기록을 끝낸 뒤에 부르므로 여기서 실패해도 WSL 살리기는 이미 끝나 있다.
+`host-check.cmd`는 작업 스케줄러에 따로 등록하지 않는다(파일만 받으면 적용되게 watchdog이 부른다).
+**받는 법**: `main`에 push되면 CI를 통과한 뒤 Deploy(`ci-cd/infra-sync.sh`, 노트북 러너)가 `D:\prod\infra`를 저절로 맞춘다(`ci-cd/RUNNER.md` 11번, 러너 등록 뒤). 손으로 받을 때만 `git pull`. 설치 스크립트(`install-*.cmd`)가 바뀌면 Deploy 요약에 "다시 실행해 주세요" 알림이 뜬다. watchdog이 저장·기록을 끝낸 뒤에 부르므로 여기서 실패해도 WSL 살리기는 이미 끝나 있다.
 
 ## 손볼 때는 먼저 멈춤 표시 (사용자)
 WSL·디스크를 직접 손보는 동안(WSL 디스크 옮기기, `wsl --shutdown`, 디스크 정리 뒤 WSL 켜 보기) watchdog이 끼어들지 않게 한다. 보통 cmd:
@@ -31,6 +32,7 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 ```
 - 있는 동안 watchdog은 **아무것도 하지 않는다**: WSL을 켜지도 끄지도 묻지도 않고, 컨테이너·Aside도 건드리지 않고, 연결기도 켜지 않는다(`agents-memory.ps1`도 같은 파일을 본다). 디스크·연결기 PID·Aside 재기와 지표·로그는 계속한다.
 - 저절로 풀리지 않는다(손보는 일이 몇 시간 걸릴 수 있어서). 잊지 않게 `watchdog.log`에 1시간마다 "멈춤 표시가 N분째 있음"을 남긴다.
+- **Deploy(infra-sync)도 이 표시를 세운다**: 노트북의 파일을 바꾸는 동안 watchdog이 반쯤 바뀐 파일을 읽지 않게, 받기 전에 같은 파일을 만들고 끝나면 지운다(`ci-cd/infra-sync.sh`). 그래서 `main`에 push한 직후 1~2분은 `laptop_watchdog_paused 1`과 로그 "멈춤 표시 있음 → …없어짐"이 보일 수 있다(정상). 사람이 만든 표시와 겹치지 않게, 손보는 중에는 `main`에 push하지 않는다.
 - 12-02에는 `schtasks /change /tn "infra watchdog" /disable`을 안내했지만 적용되지 않은 채 WSL 디스크를 옮겼고, 그사이 watchdog이 `wsl --shutdown`을 했다. 멈춤 표시는 파일 하나라 확인이 쉽다.
 
 ## 규칙 (1분마다)
@@ -63,6 +65,7 @@ del C:\ProgramData\infra-deploy\watchdog.pause
   - 재는 법: `dir /-c C:\`의 마지막 줄 셋째 낱말(남은 바이트). 권한·PowerShell·wmic이 필요 없다. `fsutil volume diskfree`는 쓰지 않는다(관리자가 아니면 "Access is denied", 이 PC에서 확인). `dir`이 안 되면 **WSL이 그 회차에 응답했을 때만** `df -P -B1 /mnt/c`(이것 때문에 꺼진 WSL을 켜지는 않는다).
   - 둘 다 안 되면 지표를 비우지 않고 `laptop_disk_measured 0`·`laptop_disk_low -1`로 "못 잼"을 남기고 로그에도 1시간에 한 번 적는다.
   - 기준: **C 15GB, D 30GB**(`config.cmd`의 `DISK_MIN_GB_C`·`DISK_MIN_GB_D`). 배포 전 확인 기준(C 10·D 20, `ci-cd/deploy.sh`)보다 먼저 알리려고 1.5배로 뒀다. 기준보다 적으면 `watchdog.log`에 "디스크 여유 부족"을 **1시간에 한 번**(`DISK_WARN_EVERY` 60회) 남기고, 다시 넉넉해지면 "디스크 여유 돌아옴" 한 줄. 조치(지우기)는 하지 않는다.
+- **연결기가 서버에 붙어 있는지**(앱이 알려 주는 연결 상태. 아래 "앱이 알려 주는 연결 상태"): 붙음이 0인 채로 3분 이어지면 로그 "연결기가 서버에 붙어 있지 않음", 다시 1이 되면 "다시 붙음". 배포 표시가 있는 동안은 세지 않는다. **숫자와 로그만 낸다.**
 - **연결기 PID**: 연결기가 시작할 때 적는 PID 파일(루다 `C:\ProgramData\infra-deploy\ruda-agent.pid`, 써봄 `...\sseobom-agent.pid`)의 번호가 python으로 살아 있는지 `tasklist /FI "PID eq N"`으로 본다(배포와 같은 기준). 3분 내리 죽어 있으면 로그 한 줄, 다시 살아나면 한 줄. **숫자만 낸다**(끄고 켜지 않음).
 - **같은 연결기 겹침**(`agents-memory.ps1`, 5분마다): 명령줄에 `scripts\agent.py serve`(루다)·`trial_agent.py serve`(써봄)가 있는 python을 센다. venv·py 실행기가 진짜 python을 자식으로 하나 더 띄우는 것은 한 개로 친다(부모도 같은 연결기면 안 셈). 2개 이상이면 로그 "연결기 겹침"(1시간에 한 번). **자동 정리는 하지 않는다.** 명령줄은 cmd로 읽을 수 없어서 PowerShell 쪽에 뒀다.
 - **Aside**: `tasklist`로 `Aside.exe`(브라우저 본체. 켜져 있으면 여러 개, 12-03 노트북 19개)와 `aside-daemon.exe`의 수를 센다. 이름은 **대소문자 그대로** 견준다(명령줄 도구 `aside.exe`를 본체로 세지 않게). `Aside.exe`가 0개로 5분 이어지면 로그 "Aside가 꺼져 있음", 다시 보이면 "Aside 다시 켜져 있음". `tasklist`가 아무 말도 안 하면 -1(못 읽음)로 두고 꺼진 것으로 치지 않는다.
@@ -88,16 +91,23 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 ## 자동 조치 규칙 초안 (아직 안 켬 — 사용자 승인 뒤)
 지금은 숫자와 로그만 낸다. 며칠 본 뒤 아래를 넣을지 정한다.
 1. **연결기 PID 죽음**: `laptop_agent_pidfile_present 1` + `laptop_agent_pid_alive 0`이 5분 이어짐 + 진행 중 작업 0 + 배포 표시 없음 + 멈춤 표시 없음 → 그 앱 연결기 작업을 끝내고 다시 켬(`schtasks /end` → `schtasks /run`. 루다는 반복 창이 살아 있으면 30초 안에 스스로 다시 켜지므로 반복 창도 없을 때만). 하루 3번까지, 넘으면 로그만.
-2. **연결기가 서버에 안 붙음**(PID는 살아 있음. 12-02 써봄이 이 경우): 앱이 연결 상태 주소를 만들어 준 뒤에. `laptop_agent_connected 0`이 5분 이어짐 + 앱 health는 200(서버는 살아 있음) + 진행 중 작업 0 + 배포·멈춤 표시 없음 → 1번과 같은 방법으로 다시 켬. 서버가 내려가 있는 동안에는 하지 않는다(연결기 탓이 아님).
+2. **연결기가 서버에 안 붙음**(PID는 살아 있음. 12-02 써봄이 이 경우): 루다는 주소가 생겨 지금 숫자·로그를 낸다(써봄은 주소가 생긴 뒤). `laptop_agent_connected 0`이 5분 이어짐 + 앱 health는 200(서버는 살아 있음) + 진행 중 작업 0 + 배포·멈춤 표시 없음 → 1번과 같은 방법으로 다시 켬. 서버가 내려가 있는 동안에는 하지 않는다(연결기 탓이 아님).
 3. **연결기 겹침**: `laptop_agent_processes`가 2 이상으로 10분 이어짐 + 진행 중 작업 0 + 배포·멈춤 표시 없음 → PID 파일에 적힌 번호가 **아닌** 연결기 python만 끔(`taskkill /PID`). 루다·써봄 연결기는 PID 파일이 바뀌면 스스로 물러나게 돼 있으므로(끝 코드 3), 10분이 지나도 남은 것만 대상.
 4. **Aside 꺼짐**: 이미 들어 있다(`ASIDE_AUTOSTART=1`로 켬). 위 조건 참고.
 모두 `wsl --shutdown`과는 상관없는 조치다(그 판단은 watchdog.cmd의 3·4·5번 규칙뿐).
 
-### 앱이 알려 주는 연결 상태 (앱 쪽에 부탁한 것, 아직 없음)
-"PID는 살아 있는데 서버에 안 붙음"과 "Aside 로그인 풀림"은 바깥에서 알 수 없다. 앱이 아래 주소를 만들어 주면 `config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`에 넣는다(비어 있으면 안 봄).
-- `GET <앱 주소>/api/agent/status.txt`(이름은 앱이 정해도 됨). 로그인 없이 200, `text/plain`, **첫 줄에 숫자 넷을 빈칸으로**: `붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수` 예) `1 1 12 0`
-- cmd가 JSON을 못 읽어서 숫자 줄로 부탁한다. 비밀값·사람 이름 없이 숫자만. health와 같은 길(127.0.0.1·Tailscale)로만 부르면 된다.
-- 지금 watchdog은 첫째(붙음)와 셋째(마지막 응답 뒤 초)를 `laptop_agent_connected`·`laptop_agent_last_seen_seconds`로 낸다. 못 읽으면 -1.
+### 앱이 알려 주는 연결 상태
+"PID는 살아 있는데 서버에 안 붙음"과 "Aside 로그인 풀림"은 바깥에서 알 수 없어서 앱이 알려 준다. 주소는 `config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`(비어 있으면 안 봄).
+- **루다(있음, import-auto `5b09bfd`, 12-03)**: `GET http://127.0.0.1:8100/api/agent/status.txt`. 로그인 없이 200, `text/plain`, 한 줄에 숫자 넷: `붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수` 예) `1 1 12 0`. `config.cmd` 기본값으로 들어 있다.
+  - 붙음은 60초 안에 연결기 소식이 있거나 작업 중이면 1.
+  - 마지막 응답 뒤 초는 서버가 켜진 뒤 한 번도 못 들었으면 `999999` → watchdog은 "모름"으로 보고 `laptop_agent_last_seen_seconds`를 내지 않는다.
+  - 연결기는 작업하는 동안 서버에 묻지 않는다. 그래서 진행 중 작업(넷째)이 0보다 크면 셋째가 커져도 정상이다. **문제로 보는 것은 붙음(첫째)이 0인 상태가 이어질 때뿐**이다(3분, `AGENT_OFF_LOG`).
+  - 백엔드를 다시 켠 직후 6초쯤은 `0 0 999999 0`이다. 배포 표시가 있는 동안은 세지 않고, 3분 이어져야 적으므로 한두 번의 0은 지나간다.
+  - 서버가 내려가 있으면 주소가 응답하지 않는다 → `laptop_agent_connected -1`(못 물어봄). 이것은 붙음 0으로 세지 않는다(서버가 내려간 것은 health 규칙 몫).
+- **써봄(아직 없음, 사용자 확인을 기다리는 중)**: 제안은 `GET /health/agent.txt`, 숫자 다섯(다섯째 = 로그인이 풀린 서비스 수), 기록이 없으면 셋째가 `-1`. watchdog은 이 꼴도 이미 읽는다(시험 있음). 생기면 `SSEOBOM_AGENT_STATUS`만 채우면 된다(써봄 연결기가 쓰는 Tailscale 주소 `http://100.118.184.104:8000/health/agent.txt`가 맞을 것. 정해지면 확인).
+- 읽는 법(`host-check.cmd`): 첫 줄의 낱말 다섯까지. 첫째가 숫자가 아니면(로그인 화면 등) 못 읽은 것(-1). 셋째가 `999999`이거나 숫자가 아니면(`-1`) "모름". 넷째·다섯째는 있으면 낸다.
+- 지표: `laptop_agent_connected`(1 붙음, 0 안 붙음, -1 못 물어봄), `laptop_agent_last_seen_seconds`, `laptop_agent_busy_jobs`(넷째), `laptop_agent_logged_out_services`(다섯째, 있을 때만).
+- cmd가 JSON을 못 읽어서 숫자 줄이다. 비밀값·사람 이름 없이 숫자만.
 
 ## 지표 이름 (알림 규칙에 쓸 것)
 | 지표 | 라벨 | 뜻 |
@@ -108,7 +118,8 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 | `laptop_disk_measured`, `laptop_disk_method` | `volume` | 쟀는지(1/0), 방법(1 dir, 2 WSL df, 0 못 잼) |
 | `laptop_agent_pidfile_present`, `laptop_agent_pid_alive` | `app` | PID 파일 있음, 그 PID가 python으로 살아 있음 |
 | `laptop_agent_processes` | `app` | 연결기 python 수(5분마다. 1 정상, 2 이상 겹침) |
-| `laptop_agent_connected`, `laptop_agent_last_seen_seconds` | `app` | 앱이 알려 주는 연결 상태(주소가 정해졌을 때만) |
+| `laptop_agent_connected`, `laptop_agent_last_seen_seconds` | `app` | 앱이 알려 주는 연결 상태(주소가 정해졌을 때만). 1 붙음·0 안 붙음·-1 못 물어봄, 마지막 소식 뒤 초(모르면 없음) |
+| `laptop_agent_busy_jobs`, `laptop_agent_logged_out_services` | `app` | 앱이 알려 주는 진행 중 작업 수, 로그인이 풀린 서비스 수(앱이 줄 때만) |
 | `laptop_aside_processes` | `image` | `Aside.exe`·`aside-daemon.exe` 수(-1 못 읽음) |
 | `laptop_aside_autostart_enabled`, `laptop_aside_starts_total` | | 자동 켜기 설정, 켠 횟수 |
 | `laptop_watchdog_paused` | | 멈춤 표시가 있음 |
@@ -121,6 +132,8 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 laptop_disk_low == 1                                              # 디스크 여유 부족 (for: 5m)
 laptop_disk_measured == 0                                         # 디스크를 못 잼 (for: 15m)
 laptop_agent_pidfile_present == 1 and laptop_agent_pid_alive == 0 # 연결기 python 죽음 (for: 5m)
+laptop_agent_connected == 0                                       # 연결기가 서버에 안 붙음 (for: 5m)
+laptop_agent_logged_out_services > 0                              # Aside 로그인 풀림 (써봄이 주면)
 laptop_agent_processes >= 2                                       # 연결기 겹침 (for: 10m)
 laptop_aside_processes{image="Aside.exe"} == 0                    # Aside 꺼짐 (for: 5m)
 laptop_watchdog_paused == 1                                       # 멈춤 표시를 잊음 (for: 3h)
@@ -192,24 +205,25 @@ wsl -d Ubuntu --exec sh -c "iconv -f utf-8 -t utf-8 /mnt/c/Users/young/AppData/L
 python laptop\watchdog\tests\test_watchdog.py
 sh laptop/watchdog/tests/busy_count_test.sh
 ```
-- `test_watchdog.py`(Windows, 파이썬 3.9 이상, 5분쯤): `WSL_EXE`를 `tests\fake-wsl.cmd`로, `TASKLIST_EXE`를 `tests\fake-tasklist.cmd`로 바꾸고 로컬 HTTP 서버를 health 주소로 써서 `watchdog.cmd`를 회차마다 실제로 돌린다. **작업 스케줄러처럼 매번 새 콘솔(숨김)**에서 돌리므로 코드페이지 문제도 걸린다. 스크립트가 화면에 한 글자라도 내면 실패로 본다. 하나만 돌리기: `python laptop\watchdog\tests\test_watchdog.py WatchdogTest.test_pause_flag`
+- **CI에서도 돈다**(`.github/workflows/ci.yml`): `busy_count_test.sh`는 ubuntu 러너에서, `test_watchdog.py`는 "watchdog 시험(Windows)"(windows-latest)에서. Windows 쪽은 실패해도 전체를 막지 않고 경고만 낸다(영어 Windows라 이 PC·노트북과 날짜 꼴·코드페이지가 달라서). 12-03 CI #1에서 실패했고, 영어 Windows에서 틀리는 것으로 확인된 한 곳(로그의 날짜 꼴을 한국어 꼴로 견주던 시험)과 느린 러너에서 걸릴 수 있는 기다림 시간(3초 → 8초)을 고쳤다. **실패 기록을 직접 보지는 못했으므로** 다음 CI에서도 실패하면 그 작업의 "시험 돌리기" 단계 기록(FAIL·ERROR 덩어리)이 필요하다.
+- `test_watchdog.py`(Windows, 파이썬 3.9 이상, 5~6분): `WSL_EXE`를 `tests\fake-wsl.cmd`로, `TASKLIST_EXE`를 `tests\fake-tasklist.cmd`로 바꾸고 로컬 HTTP 서버를 health 주소로 써서 `watchdog.cmd`를 회차마다 실제로 돌린다. **작업 스케줄러처럼 매번 새 콘솔(숨김)**에서 돌리므로 코드페이지 문제도 걸린다. 스크립트가 화면에 한 글자라도 내면 실패로 본다. 하나만 돌리기: `python laptop\watchdog\tests\test_watchdog.py WatchdogTest.test_pause_flag`
 - `busy_count_test.sh`(Git Bash나 WSL): 가짜 `docker`로 `busy-count.sh`를 돌린다.
 - 가짜 `wsl`의 행동은 임시 폴더의 파일로 정한다(`running` = 켜져 있음, `start_mode` = ok/fail/hang, `busy` 등. `fake-wsl.cmd` 머리말 참고).
 
 시험하는 경우:
 - 예전부터: 중계 꼬임 3분 → 진행 중 작업 기다림 → 0개 되면 WSL 다시 켬 / 30분(시험은 2분) 기다려도 안 끝나면 다시 켬 / WSL 안에서도 실패 → 3분에 컨테이너, 12분에 WSL / 배포 표시 있으면 쉼, 긴 배포는 계속 쉼, 시각이 그대로인 표시는 기준 뒤 무시, 다시 새로 고쳐지면 다시 쉼 / 써봄 주소 둘 중 하나만 200이어도 정상 / 둘 다 실패 + WSL 안 200 → 중계 꼬임 / WSL 굳음 → 다시 켬, 5분 안에 또 굳으면 지켜봄 / `busy-count.sh` 8가지.
-- 12-03에 더한 것: WSL 꺼짐 + 배포 표시 → 끄기 없이 켜고 표시 무시 / 켜져 있는지 모르면 예전처럼 쉼 / WSL을 못 켬 → 10회차에 4번만 시도(1·3·6·10회차), `--shutdown` 0번, 로그에 `E_FAIL` / 그사이 누가 켜면 바로 평소대로 / 굳어서 껐는데 안 켜짐 → 끄기를 되풀이하지 않음 / 멈춤 표시 → `wsl`을 한 번도 안 부름, 지우면 다시 감시 / 디스크: `dir`로 잰 값이 이 PC 실제 값과 같음, 기준 아래 → 로그 1시간 1번·돌아옴, `dir` 실패 → WSL `df`, 둘 다 실패 → "못 잼", 재려고 WSL을 켜지 않음 / 연결기 PID 살아 있음·죽음(3분째 로그)·python이 아닌 번호·파일 없음 / 연결 상태 주소 / Aside 수(명령줄 도구는 안 셈), 자동 켜기 꺼짐(기본) → 안 켬, 켜짐 → 조건이 맞을 때만 켬·다시 안 켬·횟수 제한, 실행 파일 없음, `tasklist` 실패 / 첫 실패 로그에 curl 코드·시간·WSL 안 응답 / 로그가 올바른 UTF-8 / `inside.prom`의 길별 curl 코드 / `agents-memory.ps1`이 겹친 연결기 둘을 셈 / 줄바꿈·대시보드 JSON·진입 스크립트 머리.
+- 12-03에 더한 것: WSL 꺼짐 + 배포 표시 → 끄기 없이 켜고 표시 무시 / 켜져 있는지 모르면 예전처럼 쉼 / WSL을 못 켬 → 10회차에 4번만 시도(1·3·6·10회차), `--shutdown` 0번, 로그에 `E_FAIL` / 그사이 누가 켜면 바로 평소대로 / 굳어서 껐는데 안 켜짐 → 끄기를 되풀이하지 않음 / 멈춤 표시 → `wsl`을 한 번도 안 부름, 지우면 다시 감시 / 디스크: `dir`로 잰 값이 이 PC 실제 값과 같음, 기준 아래 → 로그 1시간 1번·돌아옴, `dir` 실패 → WSL `df`, 둘 다 실패 → "못 잼", 재려고 WSL을 켜지 않음 / 연결기 PID 살아 있음·죽음(3분째 로그)·python이 아닌 번호·파일 없음 / 연결 상태 주소(숫자 넷·다섯, 999999·-1은 모름, 숫자가 아니면 못 읽음, 붙음 0이 3분 이어지면 로그·배포 중에는 안 셈) / Aside 수(명령줄 도구는 안 셈), 자동 켜기 꺼짐(기본) → 안 켬, 켜짐 → 조건이 맞을 때만 켬·다시 안 켬·횟수 제한, 실행 파일 없음, `tasklist` 실패 / 첫 실패 로그에 curl 코드·시간·WSL 안 응답 / 로그가 올바른 UTF-8 / `inside.prom`의 길별 curl 코드 / `agents-memory.ps1`이 겹친 연결기 둘을 셈 / 줄바꿈·대시보드 JSON·진입 스크립트 머리.
 
-2026-12-03 결과: `test_watchdog.py` 36개 통과, `busy_count_test.sh` 8개 통과. 실제 `tasklist`·`dir`·`wsl -l -q`(읽기만)로도 이 PC에서 값이 맞게 나왔다.
+2026-12-03 결과(이 PC): `test_watchdog.py` 38개 통과, `busy_count_test.sh` 8개 통과. 실제 `tasklist`·`dir`·`wsl -l -q`(읽기만)로도 이 PC에서 값이 맞게 나왔다.
 
-## 실제 노트북에서 확인 (사용자, `git pull` 뒤)
-실제 노트북: 2026-12-02 사용자가 옮기는 순서 1~3을 했고 첫 결과가 정상이었다. 12-03 01:22에 중계 꼬임을 스스로 풀었다(첫 실제 자동 복구). **12-03에 더한 것은 실제 노트북에서 아직 확인 안 함.** 받은 뒤 2분쯤 지나 보통 cmd에서:
+## 실제 노트북에서 확인 (사용자, 파일을 받은 뒤)
+실제 노트북: 2026-12-02 사용자가 옮기는 순서 1~3을 했고 첫 결과가 정상이었다. 12-03 01:22에 중계 꼬임을 스스로 풀었다(첫 실제 자동 복구). **12-03에 더한 것은 실제 노트북에서 아직 확인 안 함.** `main`에 합쳐져 Deploy가 받은 뒤(또는 손으로 `git pull`한 뒤) 2분쯤 지나 보통 cmd에서:
 ```
 type C:\ProgramData\infra-metrics\host.prom
 findstr "wsl_state wsl_ok paused" C:\ProgramData\infra-metrics\watchdog.prom
 D:\prod\infra\laptop\inside-check.cmd
 ```
-- `host.prom`: `laptop_disk_measured{volume="C:"} 1`·`{volume="D:"} 1`, `laptop_disk_free_bytes`가 실제 남은 공간과 비슷, `laptop_agent_pid_alive` 둘 다 1, `laptop_aside_processes{image="Aside.exe"}`가 Aside를 켜 둔 동안 1 이상(19쯤).
+- `host.prom`: `laptop_disk_measured{volume="C:"} 1`·`{volume="D:"} 1`, `laptop_disk_free_bytes`가 실제 남은 공간과 비슷, `laptop_agent_pid_alive` 둘 다 1, `laptop_agent_connected{app="ruda"} 1`(루다 백엔드가 `5b09bfd` 뒤로 배포된 다음. -1이면 주소가 아직 없거나 서버가 내려간 것), `laptop_aside_processes{image="Aside.exe"}`가 Aside를 켜 둔 동안 1 이상(19쯤).
 - `watchdog.prom`: `laptop_watchdog_wsl_state 1`(**-1이면 "켜져 있는지 묻기"가 이 노트북에서 안 되는 것** → monitor 담당에게 알림. 그때도 예전 규칙대로는 돈다), `laptop_watchdog_wsl_ok 1`, `laptop_watchdog_paused 0`.
 - `inside-check.cmd`를 손으로 돌렸을 때 **화면에 아무 글자도 안 나오면** 정상(주석이 명령으로 읽히던 문제가 없는 것). `watchdog.cmd`는 손으로 돌리지 않는다(스케줄러 것과 겹침).
 - Aside 자동 켜기를 켜기 전에(사용자가 정한 뒤): Aside를 닫고 `conhost.exe --headless cmd.exe /c start "" "C:\Program Files\Aside\Application\Aside.exe"`를 실행해 **보이는 창으로 뜨는지** 본다.

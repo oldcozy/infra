@@ -12,7 +12,7 @@
 
 OCI 서버가 아직 없으면 먼저 `oci-retry\README.md`(무료 ARM 자리 잡기 재시도, WSL 타이머)를 본다.
 
-설정(경로·주소·기준 분)은 `config.cmd` 한 곳. 노트북에서만 다르게 둘 값(예: `set "ASIDE_AUTOSTART=1"`)은 `config.cmd`를 고치지 말고 옆에 `config.local.cmd`를 만들어 적는다(고치면 다음 `git pull`이 막힌다). watchdog 규칙과 써봄 watchdog에서 옮기는 순서는 `watchdog\README.md`.
+설정(경로·주소·기준 분)은 `config.cmd` 한 곳. 노트북에서만 다르게 둘 값(예: `set "ASIDE_AUTOSTART=1"`)은 `config.cmd`를 고치지 말고 옆에 `config.local.cmd`를 만들어 적는다(고치면 다음에 받을 때 막힌다). watchdog 규칙과 써봄 watchdog에서 옮기는 순서는 `watchdog\README.md`.
 
 **WSL·디스크를 직접 손볼 때는 먼저 watchdog을 멈춘다**(멈춤 표시 파일 하나. `watchdog\README.md`의 "손볼 때는 먼저 멈춤 표시"):
 ```
@@ -31,7 +31,8 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 ```
 git clone https://github.com/oldcozy/infra.git D:\prod\infra
 ```
-이미 있으면 `cd /d D:\prod\infra && git pull`.
+이미 있으면 따로 받을 필요가 없다: **`main`에 push하면 자동으로 받아진다**(CI 통과 뒤 Deploy가 `D:\prod\infra`를 그 커밋으로 맞춤. `ci-cd/RUNNER.md` 11번, 러너 등록 뒤). 손으로 받을 때만 `cd /d D:\prod\infra && git pull`.
+설치 스크립트(`install-tasks.cmd`·`install-exporter.cmd`)가 바뀌면 Deploy 요약에 "다시 실행해 주세요" 알림이 뜬다(작업 등록·설치는 자동으로 다시 하지 않는다).
 
 ### 2. windows_exporter 설치·방화벽 (관리자 cmd)
 시작 → `cmd` 오른쪽 클릭 → 관리자 권한으로 실행:
