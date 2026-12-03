@@ -42,6 +42,8 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
   - 고침: 한국어 Windows의 새 콘솔에서 `.cmd`의 한글 주석 조각이 명령으로 읽히던 것(12-03 이전 파일도 같은 증상) → 65001로 바꾼 뒤 자기 자신을 새 cmd로 다시 부름. `wsl.exe`의 음수 끝 코드를 성공으로 보던 것.
   - 시험 도구를 `laptop/watchdog/tests/`에 넣음(`test_watchdog.py` 36개, `busy_count_test.sh` 8개 통과). 대시보드에 "노트북 바탕" 줄.
 - [x] 연결 상태 주소(12-03): 루다 `GET http://127.0.0.1:8100/api/agent/status.txt`(import-auto `5b09bfd`)를 `config.cmd` 기본값으로. 숫자 넷·다섯(써봄 제안) 모두 읽고, 999999·-1은 "모름", 붙음 0이 3분 이어지면 로그(배포 중에는 안 셈). 지표 `laptop_agent_connected`·`_last_seen_seconds`·`_busy_jobs`·`_logged_out_services`. 써봄도 넣음(12-03, blog-auto `f6f803c`): `/health/agent.txt`를 Tailscale 주소 먼저·안 되면 127.0.0.1(`SSEOBOM_AGENT_STATUS`·`_ALT`), 첫 줄만 읽음, 200이 아니면 못 물어봄. 시험 38개 통과(이 PC). shellcheck 지적 둘 고침. CI의 Windows 시험 실패는 기록을 못 봐서 짐작되는 곳만 고침(`laptop/watchdog/README.md` "시험").
+- [x] My GPT(12-03, 세 번째 앱. 노트북에는 아직 없음): `config.cmd`의 `MYGPT_*`(health `127.0.0.1:8200/health`, 폴더 `/mnt/d/prod/my-gpt`, 서비스 `my-gpt`). 운영 폴더가 없으면 조용히 건너뜀(`laptop_app_installed{app="mygpt"} 0`만). 안 될 때는 그 컨테이너만 다시 띄우고(3분, 그 뒤 30분마다) **WSL 다시 켜기 판단에는 넣지 않음**. `busy-count.sh`는 그대로. 대시보드에 "My GPT 설치됨" 칸(다른 그래프는 `app` 라벨로 저절로 줄이 생김). 시험 46개 통과(이 PC).
+- [ ] My GPT 남은 것: 바깥 주소가 정해지면 `monitor/prometheus.yml`의 Blackbox 대상에 넣기. 코덱스 로그인 풀림·한도 소진은 health에 없어 지금은 못 봄(앱이 숫자 줄로 알려 주면 넣음).
 - [ ] 위 보강은 이 PC 시험만 했다. 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝 "실제 노트북에서 확인").
 - [ ] 아직: 연결기 자동 조치(PID 죽음·안 붙음·겹침 정리)는 며칠 숫자를 본 뒤 사용자 승인으로. 앱 쪽 연결 상태 주소(`RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`)가 생기면 `config.cmd`에 채움. Aside 자동 켜기는 숨김 실행에서 창이 보이게 뜨는지 노트북에서 본 뒤 켬.
 - [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)

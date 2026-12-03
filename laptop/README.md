@@ -6,6 +6,7 @@
 |---|---|---|
 | windows_exporter(CPU·메모리·디스크 + textfile) | `install-exporter.cmd`가 설치 | 서비스, 늘 |
 | 안쪽 확인: Windows → 루다 `127.0.0.1:8100/api/health`, 써봄 `100.118.184.104:8000/health`(Tailscale, 첫째)·`127.0.0.1:8000/health`(둘째) | `inside-check.cmd` → `inside.prom` | 1분마다 |
+| My GPT(세 번째 앱, `127.0.0.1:8200/health`): 안쪽 확인과 watchdog에 들어 있다. 운영 폴더 `D:\prod\my-gpt`가 생기기 전에는 건너뛴다. 안 될 때는 그 컨테이너만 다시 띄우고 WSL은 끄지 않는다 | 위·아래 두 파일 | 1분마다 |
 | watchdog 하나: WSL 꺼짐·굳음·health 실패 → 켬/다시 띄움/다시 켬 | `watchdog\watchdog.cmd` → `watchdog.prom` | 1분마다 |
 | 바탕 확인: 디스크 남은 공간(C·D), 연결기 PID, Aside 프로세스 | `watchdog\host-check.cmd` → `host.prom` | 1분마다(watchdog이 부름. 따로 등록 안 함) |
 | 메모리 기록·연결기 켜 두기 | `watchdog\agents-memory.ps1` → `memory.log`, `agents.prom` | 5분마다 |

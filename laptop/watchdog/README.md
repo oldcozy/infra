@@ -1,4 +1,4 @@
-# watchdog 하나로 (루다 + 써봄)
+# watchdog 하나로 (루다 + 써봄 + My GPT)
 
 `wsl --shutdown`은 루다·써봄을 함께 끊는다. 그래서 **이 watchdog 한 곳에서만** 판단한다.
 써봄 `scripts/server/watchdog.ps1`(작업 "WSL 시작", 5분마다)의 동작을 그대로 가져오고 루다(8100, "import-auto 연결기")를 더했다. 써봄 저장소는 고치지 않는다.
@@ -51,6 +51,13 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 4. **앱 health**(Windows에서, 연결기가 실제로 쓰는 길): 연속 실패를 분으로 센다.
    - 루다: `127.0.0.1:8100/api/health` 하나(루다 연결기가 쓰는 길. 12-01 장애가 이 길에서 났다).
    - 써봄: **Tailscale 주소 `100.118.184.104:8000/health`를 먼저, 안 되면 `127.0.0.1:8000/health`. 둘 중 하나라도 200이면 정상**(실패로 세지 않음). 써봄 연결기는 Tailscale 주소를 쓴다. 이 노트북은 Aside가 일하는 동안 `127.0.0.1:8000`이 거부·끊김된 기록이 있어서(11-19: 루프백 25번 중 0번, 같은 시각 Tailscale 주소 25번 성공), 127.0.0.1만 보면 멀쩡한 써봄 때문에 WSL을 끌 수 있다(12-02에 고침). 첫째가 실패하고 둘째만 응답하면 로그에 한 줄(바뀔 때만).
+   - **My GPT**(세 번째 앱, 12-03 넣음. 노트북에는 아직 없음): `127.0.0.1:8200/health` 하나. 연결기·진행 중 작업 개념이 없다.
+     - **운영 폴더(`D:\prod\my-gpt`, `MYGPT_WIN_DIR`)가 없으면 아직 설치 전으로 보고 조용히 건너뛴다**: health를 부르지 않고, 로그도 `mygpt` 지표도 남기지 않는다. `inside.prom`의 `laptop_app_installed{app="mygpt"} 0`만 남는다. 폴더가 생기면(cicd의 첫 배포) 따로 손대지 않아도 다음 회차부터 본다.
+     - **My GPT가 안 될 때 WSL은 끄지 않는다**(`MYGPT_NO_WSL_RESTART=1`). `wsl --shutdown`은 루다·써봄을 함께 끊는데, My GPT 하나 때문에 멀쩡한 둘을 끊을 까닭이 없다. 3분 실패하면 WSL 안에서 불러 보고:
+       - WSL 안에서도 실패 → `/mnt/d/prod/my-gpt`에서 `docker compose up -d` + `docker compose restart my-gpt`. 그래도 안 되면 30분마다(`NOWSL_RETRY_EVERY`) 한 번 더 띄운다. 12분이 지나도 WSL 다시 켜기로 가지 않는다.
+       - WSL 안에서는 200(Windows 쪽 중계 꼬임) → 로그만 남기고 아무것도 하지 않는다(30분마다 한 줄). 중계 꼬임이 루다·써봄에도 났다면 그쪽 규칙이 WSL을 다시 켜고, 그러면 My GPT도 같이 풀린다. My GPT 포트만 꼬인 경우는 사람이 본다(루다·써봄을 끊을 만큼 급하지 않음).
+     - 배포 표시·멈춤 표시가 있으면 My GPT도 건드리지 않는다(다른 앱과 같음). WSL을 다시 켜기 전에 기다리는 "진행 중 작업"에는 My GPT가 없다(`busy-count.sh`는 그대로 "루다 써봄" 두 숫자).
+     - **watchdog이 모르는 것**: 코덱스 로그인 풀림·한도 소진은 `/health`에 나타나지 않는다(다시 띄워도 낫지 않는 상태라 앱이 일부러 뺐다). 그래서 health가 200이어도 My GPT가 일을 못 하고 있을 수 있다. 이것을 알리려면 앱이 따로 알려 줘야 한다(연결 상태 주소 같은 숫자 줄).
    - 주소는 `config.cmd`의 `<앱>_HEALTH`(첫째), `<앱>_HEALTH_ALT`(둘째, 비면 하나만), `<앱>_HEALTH_WSL`(WSL 안 확인용).
    - **1분**(첫 실패): 조치 없이 **자료만** 남긴다. 로그 한 줄에 주소마다 HTTP 코드·curl 끝 코드·걸린 시간, 그리고 같은 때 WSL 안에서 부른 결과를 적는다(아래 "1분짜리 깜빡임").
    - **3분**(주소가 둘이면 둘 다 실패): WSL 안에서 그 앱의 `127.0.0.1` 포트(`_HEALTH_WSL`)를 불러 본다(Tailscale 주소는 WSL 안에서 닿는지 알 수 없어서 따로 둠).
@@ -127,6 +134,8 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 | `laptop_agent_busy_jobs`, `laptop_agent_logged_out_services` | `app` | 앱이 알려 주는 진행 중 작업 수, 로그인이 풀린 서비스 수(앱이 줄 때만) |
 | `laptop_aside_processes` | `image` | `Aside.exe`·`aside-daemon.exe` 수(-1 못 읽음) |
 | `laptop_aside_autostart_enabled`, `laptop_aside_starts_total` | | 자동 켜기 설정, 켠 횟수 |
+| `laptop_app_installed` | `app="mygpt"` | 그 앱의 운영 폴더가 노트북에 있음(0이면 확인하지 않음. `inside.prom`) |
+| `laptop_watchdog_fail_streak`, `laptop_watchdog_container_restarts_total`, `laptop_inside_up` 등 | `app="ruda"`/`"sseobom"`/`"mygpt"` | 앱마다 한 줄. `mygpt` 줄은 설치된 뒤에만 생긴다 |
 | `laptop_watchdog_paused` | | 멈춤 표시가 있음 |
 | `laptop_watchdog_wsl_state`, `laptop_watchdog_wsl_ok` | | WSL 켜짐(1)/꺼짐(0)/모름(-1), 응답함(1)/없음(0)/안 봄(-1) |
 | `laptop_watchdog_wsl_up_fail_streak`, `laptop_watchdog_wsl_starts_total` | | WSL 켜기 연속 실패, 꺼진 WSL을 켠 횟수 |
@@ -141,6 +150,7 @@ laptop_agent_connected == 0                                       # 연결기가
 laptop_agent_logged_out_services > 0                              # Aside 로그인 풀림 (써봄이 주면)
 laptop_agent_processes >= 2                                       # 연결기 겹침 (for: 10m)
 laptop_aside_processes{image="Aside.exe"} == 0                    # Aside 꺼짐 (for: 5m)
+laptop_watchdog_fail_streak{app="mygpt"} >= 5                     # My GPT가 안 됨(WSL은 안 끄므로 사람이 봐야 함)
 laptop_watchdog_paused == 1                                       # 멈춤 표시를 잊음 (for: 3h)
 laptop_watchdog_wsl_up_fail_streak >= 2                           # WSL을 못 켜는 중
 ```
@@ -149,7 +159,7 @@ laptop_watchdog_wsl_up_fail_streak >= 2                           # WSL을 못 �
 | | 써봄 watchdog.ps1 | 이 watchdog |
 |---|---|---|
 | 주기 | 5분 | 1분(health·WSL·디스크·PID·Aside), 5분(메모리·연결기) |
-| 앱 | 써봄 8000 | 루다 8100 + 써봄 8000 |
+| 앱 | 써봄 8000 | 루다 8100 + 써봄 8000 + My GPT 8200(설치되면. WSL 다시 켜기 판단에는 안 넣음) |
 | health 주소 | `100.118.184.104:8000`(Tailscale IP) | 써봄: 같은 Tailscale 주소 먼저 + `127.0.0.1:8000`(하나라도 200이면 정상). 루다: `127.0.0.1:8100`(연결기가 쓰는 길. 12-01 장애가 이 길에서만 보였음) |
 | 3분 실패 | 컨테이너 다시 띄움 | WSL 안에서(127.0.0.1 포트) 확인 → 중계 꼬임이면 WSL 다시 켬, 아니면 컨테이너 다시 띄움 |
 | 진행 중 작업 수 | deploy.ps1 안의 SQL(옛) → `app.ops busy`(새) | `app.ops busy` 먼저, 없으면 SQL |
@@ -218,8 +228,9 @@ sh laptop/watchdog/tests/busy_count_test.sh
 시험하는 경우:
 - 예전부터: 중계 꼬임 3분 → 진행 중 작업 기다림 → 0개 되면 WSL 다시 켬 / 30분(시험은 2분) 기다려도 안 끝나면 다시 켬 / WSL 안에서도 실패 → 3분에 컨테이너, 12분에 WSL / 배포 표시 있으면 쉼, 긴 배포는 계속 쉼, 시각이 그대로인 표시는 기준 뒤 무시, 다시 새로 고쳐지면 다시 쉼 / 써봄 주소 둘 중 하나만 200이어도 정상 / 둘 다 실패 + WSL 안 200 → 중계 꼬임 / WSL 굳음 → 다시 켬, 5분 안에 또 굳으면 지켜봄 / `busy-count.sh` 8가지.
 - 12-03에 더한 것: WSL 꺼짐 + 배포 표시 → 끄기 없이 켜고 표시 무시 / 켜져 있는지 모르면 예전처럼 쉼 / WSL을 못 켬 → 10회차에 4번만 시도(1·3·6·10회차), `--shutdown` 0번, 로그에 `E_FAIL` / 그사이 누가 켜면 바로 평소대로 / 굳어서 껐는데 안 켜짐 → 끄기를 되풀이하지 않음 / 멈춤 표시 → `wsl`을 한 번도 안 부름, 지우면 다시 감시 / 디스크: `dir`로 잰 값이 이 PC 실제 값과 같음, 기준 아래 → 로그 1시간 1번·돌아옴, `dir` 실패 → WSL `df`, 둘 다 실패 → "못 잼", 재려고 WSL을 켜지 않음 / 연결기 PID 살아 있음·죽음(3분째 로그)·python이 아닌 번호·파일 없음 / 연결 상태 주소(숫자 넷·다섯, 999999·-1은 모름, 숫자가 아니면 못 읽음, 붙음 0이 3분 이어지면 로그·배포 중에는 안 셈) / Aside 수(명령줄 도구는 안 셈), 자동 켜기 꺼짐(기본) → 안 켬, 켜짐 → 조건이 맞을 때만 켬·다시 안 켬·횟수 제한, 실행 파일 없음, `tasklist` 실패 / 첫 실패 로그에 curl 코드·시간·WSL 안 응답 / 로그가 올바른 UTF-8 / `inside.prom`의 길별 curl 코드 / `agents-memory.ps1`이 겹친 연결기 둘을 셈 / 줄바꿈·대시보드 JSON·진입 스크립트 머리.
+- My GPT(12-03): 운영 폴더 없음 → 4회차 동안 로그·`docker`·WSL 안 확인·`mygpt` 지표 모두 없음(`laptop_app_installed 0`만) / 설치됨·정상 → 지표 생김 / 안 됨(WSL 안에서도) → 3분에 `my-gpt` 컨테이너만, 14분까지 `--shutdown` 0번·`busy-count.sh` 0번, 정한 간격마다 컨테이너만 한 번씩 더 / My GPT만 중계 꼬임 → 13분 동안 아무것도 안 함(로그 한 줄) / 루다 중계 꼬임은 My GPT가 있어도 예전처럼 WSL 다시 켬 / 배포 표시·멈춤 표시 중에는 My GPT도 안 건드림.
 
-2026-12-03 결과(이 PC): `test_watchdog.py` 40개 통과, `busy_count_test.sh` 8개 통과. 실제 `tasklist`·`dir`·`wsl -l -q`(읽기만)로도 이 PC에서 값이 맞게 나왔다.
+2026-12-03 결과(이 PC): `test_watchdog.py` 46개 통과, `busy_count_test.sh` 8개 통과. 실제 `tasklist`·`dir`·`wsl -l -q`(읽기만)로도 이 PC에서 값이 맞게 나왔다.
 
 ## 실제 노트북에서 확인 (사용자, 파일을 받은 뒤)
 실제 노트북: 2026-12-02 사용자가 옮기는 순서 1~3을 했고 첫 결과가 정상이었다. 12-03 01:22에 중계 꼬임을 스스로 풀었다(첫 실제 자동 복구). **12-03에 더한 것은 실제 노트북에서 아직 확인 안 함.** `main`에 합쳐져 Deploy가 받은 뒤(또는 손으로 `git pull`한 뒤) 2분쯤 지나 보통 cmd에서:
