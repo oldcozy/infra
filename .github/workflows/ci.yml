@@ -1,0 +1,135 @@
+# infra CI: push(main)·PR에서 GitHub 서버 러너로 시험·검사를 돌린다.
+# 지금까지 손으로 돌리던 것 전부: 배포 스크립트 시험, OCI 재시도 시험, 셸 문법·shellcheck, 워크플로 검사(actionlint),
+# 대시보드 JSON, 줄바꿈. 통과하면 deploy.yml이 서버 노트북의 D:\prod\infra를 그 커밋으로 맞춘다.
+#
+# 보안: 여기 작업은 전부 GitHub 서버 러너(ubuntu-latest·windows-latest)만 쓴다. 자체 러너는 deploy.yml에서만,
+#       그것도 pull_request가 아닌 workflow_run(main push CI 성공)·workflow_dispatch에서만 쓴다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: 배포·받기 스크립트 시험
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 저장소 기본 검사(셸 문법·JSON·줄바꿈)
+        run: sh ci-cd/tests/repo_check.sh
+      # 32번(써봄 틀의 env를 그대로 읽는 시험)은 PyYAML이 없으면 건너뛴다 → 꼭 돌게 깔아 둔다(83개가 통과해야 전부 돈 것)
+      - name: PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml; }
+      - name: deploy.sh 시험(가짜 앱 저장소)
+        run: |
+          sh ci-cd/tests/deploy_test.sh | tee "$RUNNER_TEMP/deploy_test.out"
+          grep -q '틀 설정으로 덤프' "$RUNNER_TEMP/deploy_test.out" || { echo "::error::써봄 틀 시험(32번)이 건너뛰어졌어요(PyYAML 없음?)"; exit 1; }
+      - name: infra-sync.sh 시험(가짜 운영 폴더)
+        run: sh ci-cd/tests/infra_sync_test.sh
+      # monitor 담당의 시험(가짜 docker). 파일이 들어오기 전에는 건너뛴다
+      - name: busy-count.sh 시험
+        run: |
+          if [ -f laptop/watchdog/tests/busy_count_test.sh ]; then
+            sh laptop/watchdog/tests/busy_count_test.sh
+          else
+            echo "laptop/watchdog/tests/busy_count_test.sh 없음 → 건너뜀"
+          fi
+
+  oci-retry:
+    name: OCI 재시도 시험
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 버전은 laptop/oci-retry/install.sh의 OCI_VERSION과 같게 둔다
+      - name: oci 설치
+        run: python -m pip install -q oci==2.193.0
+      - name: 시험(가짜 OCI)
+        run: python laptop/oci-retry/test_oci_retry.py
+
+  lint:
+    name: 셸·워크플로 검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      watchdog_tests: ${{ steps.find.outputs.watchdog_tests }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # ci-cd/**는 경고(warning) 이상이 하나라도 있으면 실패. 그 아래(note·style)는 보여 주기만 한다
+      # (시험 파일의 "조건 && ok || bad" 꼴이 note로 수십 줄 나온다. ok·bad는 늘 성공이라 문제없는 꼴)
+      - name: shellcheck (ci-cd)
+        run: |
+          shellcheck --version | sed -n 2p
+          git ls-files 'ci-cd/*.sh' | xargs shellcheck -f gcc --exclude=SC2015 || true
+          git ls-files 'ci-cd/*.sh' | xargs shellcheck --severity=warning
+
+      # laptop/**는 monitor 담당 파일이라 지금은 경고로만 보여 준다(실패로 치지 않음)
+      - name: shellcheck (laptop, 경고만)
+        run: |
+          out=$(git ls-files 'laptop/*.sh' 'monitor/*.sh' | xargs -r shellcheck -f gcc || true)
+          if [ -n "$out" ]; then
+            printf '%s\n' "$out"
+            echo "::warning::laptop 셸 스크립트에 shellcheck 지적 $(printf '%s\n' "$out" | grep -c .)줄(지금은 경고로만)"
+          else
+            echo "지적 없음"
+          fi
+
+      # 버전·해시 고정. 워크플로(이 저장소 것)와 앱 저장소용 틀을 같이 본다. run: 안의 셸도 shellcheck로 본다
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          f="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$f"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -version | head -n 1
+          "$RUNNER_TEMP/actionlint" -config-file ci-cd/actionlint.yaml .github/workflows/*.yml ci-cd/templates/*/*.yml
+
+      # watchdog 시험(laptop/watchdog/tests/test_watchdog.py)이 있으면 아래 Windows 작업을 켠다
+      - name: watchdog 시험이 있는지
+        id: find
+        run: |
+          if [ -f laptop/watchdog/tests/test_watchdog.py ]; then
+            echo "watchdog_tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "watchdog_tests=false" >> "$GITHUB_OUTPUT"
+            echo "laptop/watchdog/tests/test_watchdog.py 없음 → Windows 시험 건너뜀"
+          fi
+
+  # watchdog 시험: Windows cmd + 가짜 wsl·가짜 tasklist·로컬 HTTP 서버(실제 WSL은 안 건드림). 5분쯤, 파이썬만 있으면 된다.
+  # 시험 파일이 생기기 전에는 건너뛴다(Windows 러너를 켜지도 않음).
+  # GitHub Windows 러너의 콘솔 코드페이지(949 아님)에서 도는지 아직 모른다 → 처음에는 실패해도 CI 전체(와 배포)를 막지 않고
+  # 경고만 남긴다. 몇 번 통과하는 것을 본 뒤 continue-on-error를 빼서 실패가 막게 바꾼다.
+  watchdog:
+    name: watchdog 시험(Windows)
+    needs: lint
+    if: needs.lint.outputs.watchdog_tests == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 시험 돌리기
+        id: run
+        continue-on-error: true
+        shell: cmd
+        run: python laptop\watchdog\tests\test_watchdog.py
+      - name: 실패했으면 경고
+        if: steps.run.outcome == 'failure'
+        shell: bash
+        run: echo "::warning::watchdog 시험이 실패했어요(지금은 CI를 막지 않음). 위 '시험 돌리기' 기록을 확인해 주세요."

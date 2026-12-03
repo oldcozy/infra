@@ -1,0 +1,119 @@
+# infra CD: CI가 main push에서 통과하면 서버 노트북(WSL 자체 러너 infra-laptop)의 D:\prod\infra를 그 커밋으로 맞춘다.
+# 지금까지 사용자가 노트북에서 손으로 하던 `git pull`을 대신한다. 하는 일은 ci-cd/infra-sync.sh 머리말에.
+# 파일을 받아 오는 것까지만: 설치·작업 스케줄러·systemd는 건드리지 않고, 그런 파일이 바뀌면 실행 요약에 알리기만 한다.
+#
+# 보안:
+# - 트리거는 workflow_run(CI 끝남)과 workflow_dispatch(수동)뿐. pull_request·pull_request_target은 없다.
+# - workflow_run은 CI가 "이 저장소의 main에 push"로 돌고 "성공"했을 때만 받는다(아래 if).
+# - workflow_run·workflow_dispatch는 기본 브랜치(main)의 이 파일로만 돈다. PR이 이 파일을 바꿔도 반영되지 않는다.
+# - 비밀값을 쓰지 않는다: 러너가 자기 저장소를 기본 토큰으로 받고, 노트북 운영 폴더는 그 로컬 폴더에서 가져온다.
+#
+# 켜고 끄기:
+# - 자동(push 뒤)은 저장소 변수 INFRA_CD_ENABLED 가 1일 때만 돈다(Settings → Secrets and variables → Actions → Variables).
+#   러너를 등록하기 전·노트북을 오래 꺼 둘 때는 변수를 지우면 배포 작업이 줄을 서지 않고 건너뛴다.
+# - 수동(Run workflow)은 변수와 상관없이 돈다(처음 dry_run 시험용).
+# - 러너가 꺼져 있으면 배포 작업은 시작을 못 하고 줄만 선다(GitHub은 24시간 기다린다) → guard 작업이 10분 뒤 실행을 취소한다.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "시험: 노트북에는 아무것도 쓰지 않고 할 일만 찍기"
+        type: boolean
+        default: false
+      rollback_to:
+        description: "되돌리기: 이 커밋으로 맞춤(main에 있는 커밋 번호 7~40자). 비우면 main 끝으로"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# 하나씩. 진행 중인 것은 끊지 않는다(뒤에 온 것은 기다리고, 기다리던 것은 가장 새 것 하나만 남는다).
+concurrency:
+  group: deploy-infra-laptop
+  cancel-in-progress: false
+
+env:
+  # guard가 이 이름으로 배포 작업을 찾는다(아래 deploy 작업의 name과 같아야 한다)
+  DEPLOY_JOB_NAME: 노트북 반영
+
+jobs:
+  deploy:
+    name: 노트북 반영
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_run' &&
+      vars.INFRA_CD_ENABLED == '1' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, infra-laptop]
+    # 받기는 몇 초. 감시 스크립트 한 회차 기다림(최대 150초) + 다른 받기 기다림(최대 5분)을 넉넉히
+    timeout-minutes: 15
+    steps:
+      # main 끝을 전체 기록으로 받는다(받을 커밋·되돌릴 커밋이 이 기록 안에 있다). 스크립트는 늘 main 끝의 것을 쓴다
+      - name: 저장소 받기(러너 폴더)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 노트북 운영 폴더 맞추기
+        env:
+          PROD_DIR: /mnt/d/prod/infra
+          # CI가 통과한 바로 그 커밋(수동이면 rollback_to, 그것도 비면 main 끝)
+          SYNC_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.rollback_to || '' }}
+          # main에 들어간 커밋만 받는다
+          SRC_MAIN_REF: refs/remotes/origin/main
+          # 옛 커밋으로 되돌리는 것은 rollback_to를 적었을 때만
+          ALLOW_ROLLBACK: ${{ inputs.rollback_to && '1' || '0' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          # watchdog 멈춤 표시(C:\ProgramData\infra-deploy\watchdog.pause): 있는 동안 watchdog.cmd는 아무것도 하지 않는다.
+          # 1분마다 도는 .cmd가 바뀔 때만 세우고, 끝·실패·취소 때 지운다. 사용자가 먼저 세워 둔 표시는 건드리지 않는다
+          PAUSE_FLAG: /mnt/c/ProgramData/infra-deploy/watchdog.pause
+        run: sh ci-cd/infra-sync.sh
+
+  # 러너가 없거나 꺼져 있을 때 배포 작업이 끝없이 줄 서 있지 않게: 10분 안에 시작 못 하면 이 실행을 취소한다.
+  # GitHub 서버 러너에서 돈다(자체 러너 아님). 배포 작업이 시작하면 바로 끝난다(보통 1분 안).
+  guard:
+    name: 러너 기다림 제한
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_run' &&
+      vars.INFRA_CD_ENABLED == '1' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+    steps:
+      - name: 배포 작업이 시작하길 기다림(최대 10분)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_LIMIT_SEC: "600"
+        run: |
+          end=$(( $(date +%s) + QUEUE_LIMIT_SEC ))
+          while :; do
+            st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+                   | jq -r --arg n "$DEPLOY_JOB_NAME" '.jobs[] | select(.name == $n) | .status' | head -n 1 || true)
+            case "$st" in
+              in_progress|completed) echo "배포 작업 상태: $st → 러너가 일을 받았어요"; exit 0 ;;
+            esac
+            if [ "$(date +%s)" -ge "$end" ]; then break; fi
+            echo "배포 작업 상태: ${st:-아직 없음} → 기다려요"
+            sleep 20
+          done
+          echo "::error::자체 러너 infra-laptop이 $((QUEUE_LIMIT_SEC / 60))분 안에 일을 받지 않았어요(노트북·WSL·러너 서비스가 꺼져 있는지 확인). 이 실행을 취소해요. 러너가 켜지면 Actions → Deploy → Run workflow로 다시 돌리면 돼요."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          exit 1
