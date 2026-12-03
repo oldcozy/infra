@@ -18,7 +18,13 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - **infra 첫 완전 자동 반영(12-03, 사용자가 `INFRA_CD_ENABLED=1`을 만든 뒤)**: push `41972d7` → CI #2 성공(4분 47초, Windows watchdog 시험도 오류 표시 없이 끝남) → Deploy #4가 스스로 시작해 34초에 `c0de90a → 41972d7` 반영. 노트북에서 `laptop_agent_connected{app="ruda"} 1`·`last_seen 0`·`busy_jobs 0` 확인(사용자). 이제 infra는 push만 하면 된다(push 전 사용자 승인은 그대로).
 - 써봄 연결 상태 주소(12-03, blog-auto `f6f803c`): `/health/agent.txt`, 숫자 다섯(다섯째 = 로그인 풀린 서비스 수), 바깥에서는 404. `laptop/config.cmd`에 `SSEOBOM_AGENT_STATUS`(Tailscale 주소 먼저)·`_ALT`(127.0.0.1)로 넣음. push `7ea50de` → CI #3 → Deploy #5(41초) 자동 반영 뒤 노트북 `host.prom`에서 써봄 `connected 1`·`last_seen 0`·`busy_jobs 0`·`logged_out_services 0` 확인(사용자). 서버 응답 실물 `1 1 0 0 0`. 로그인 풀림(다섯째 1 이상)을 로그·알림으로 올릴지는 아직 안 정함.
 - 앱 쪽 부탁(끝): 써봄 메인 제안은 `/health/agent.txt`(바깥에서 안 닿음), 숫자 다섯(다섯째 = 로그인 풀린 서비스 수). 사용자 확인 뒤 만든다고 함. 루다·써봄 메인에 "연결 상태를 로그인 없이 알려 주는 주소"(`/api/agent/status.txt`, 첫 줄 `붙음 연결기수 마지막응답뒤초 진행중작업수`). 받으면 `laptop/config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`에 넣는다.
-- OCI: 12-03부터 작은 크기(1 OCPU/6GB)도 같이 시도(노트북 `sizes.conf`). 만들기 요청을 연달아 보내면 429가 나서 크기 사이 간격을 스스로 찾게 함(60초는 모자랐음, 80초부터 올리는 중이었음. 자리 잡은 값은 아직 확인 못 함).
+- OCI: 12-03부터 작은 크기(1 OCPU/6GB)도 같이 시도(노트북 `sizes.conf`). 만들기 요청을 연달아 보내면 429가 나서 크기 사이 간격을 스스로 찾게 함.
+- OCI 간격(12-03 오후): 크기 사이 간격이 **90초**로 자리 잡음(`gap.json`. 60·80초는 429). 아직 자리 없음.
+- **새 앱 My GPT(12-03, `oldcozy/my-gpt` 비공개, 앱 세션 `D:\dev\my-gpt`)**: Seul·본인용 휴대폰 대화 앱. 회사 Business 좌석의 Codex App Server를 컨테이너 안에서 씀(API 키 없음). 노트북 `D:\prod\my-gpt`, 컨테이너 `my-gpt`, `127.0.0.1:8200`, 볼륨 `my-gpt_mygpt_data`.
+  - 자동 배포: 틀 `ci-cd/templates/my-gpt/`, 러너 `mygpt-laptop`(RUNNER 12번). 비공개라 `DEPLOY_SRC_DIR`(러너가 받은 폴더에서 가져옴). 첫 Deploy는 403(토큰 Repository access가 my-gpt였음 → 사용자가 infra로 고침) → 다시 돌려 성공, `/health` `{"ok":true}`. 계정 만들기·서버 코덱스 로그인은 사용자가 끝냄.
+  - watchdog: 8200 실패면 그 컨테이너만 다시 띄움(WSL 다시 켜기에는 안 넣음). 다시 띄울 때 빌드하지 않음(`app-up.sh`, `--no-build`, 이미지 없으면 그만둠. `2620117`) — 처음에 watchdog이 폴더를 보자마자 빌드해 버렸던 것을 고침. CI #5·Deploy #7 자동 반영 확인.
+  - **바깥 공개(12-03 13:50쯤)**: `https://mygpt.oldcozy.com`. Cloudflare Access 앱 `mygpt`(정책은 써봄과 같은 "허용 2명", 로그인 유지 **1개월** — 루다·써봄과 같게 맞춤), 터널 `mygpt-laptop` → `http://my-gpt:8200`(DNS 자동). 노트북 `.env`에 `COMPOSE_PROFILES=tunnel`·`CLOUDFLARE_TUNNEL_TOKEN`(사용자가 넣음), `cloudflared` 컨테이너 Up. 바깥에서 열면 Access 로그인으로 302 확인(앱까지 안 감). 휴대폰 실제 확인은 사용자.
+  - 남은 것: "홈 화면에 추가" 아이콘이 Access에 막히면 루다 `ruda-public`처럼 manifest·아이콘만 Bypass. 바깥 주소 Blackbox 감시(monitor, OCI 뒤). DB 백업(구조 바뀔 때 `mygpt.db`만). 대화 중 배포되면 답이 끊김(바쁨 확인 명령 없음).
 - 아직 모르는 것: 1분짜리 깜빡임의 원인(12-03부터 실패 때 curl 오류 코드·걸린 시간·WSL 안 응답을 로그에 남김). `D:\wsl-backup\ext4.vhdx`(31GB 복사본)를 언제 지울지.
 - 배운 것·고칠 것: (1)(끝) 빌드 전에 디스크 여유 확인 (2)(끝) 빌드를 한 서비스씩 (3)(아직) 디스크 남은 공간을 감시·알림에 넣기 (4) 배포가 죽으면 `deploying` 표시가 남아 watchdog이 30분 쉰다 → WSL 자체가 꺼진 경우는 표시가 있어도 살리게 할지 (5) 첫 배포를 "바로" 하기 전에 메모리·디스크 여유를 메인이 따져 보지 않았다.
 
