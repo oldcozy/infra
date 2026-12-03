@@ -11,7 +11,7 @@
   "graphTooltip": 1,
   "refresh": "1m",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "time": {
     "from": "now-24h",
     "to": "now"
@@ -2153,6 +2153,85 @@
           "mode": "multi",
           "sort": "none"
         }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "My GPT 설치됨",
+      "description": "노트북에 My GPT 운영 폴더(D:\\prod\\my-gpt)가 있는지. 없으면 확인하지 않는다. 설치되면 위의 안쪽 확인·watchdog 그래프에 mygpt 줄이 저절로 생긴다. My GPT가 안 될 때는 그 컨테이너만 다시 띄우고 WSL은 끄지 않는다. 코덱스 로그인 풀림·한도 소진은 여기 안 나타난다.",
+      "id": 37,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 69
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_app_installed{job=\"laptop\"}",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "아직 없음",
+                  "color": "blue",
+                  "index": 0
+                },
+                "1": {
+                  "text": "설치됨",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
       }
     }
   ]
