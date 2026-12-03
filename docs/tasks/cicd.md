@@ -64,9 +64,22 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [x] `ci-cd/RUNNER.md` 11번(infra 러너 등록·첫 적용 순서·되돌리기), 10-2 묶음 파일 이름(`runner.tar.gz`) 고침.
 - [x] 처음 돌린 shellcheck 0.9.0·actionlint 1.7.12(이 PC WSL의 ubuntu:24.04 컨테이너): `ci-cd/**` 경고 이상을 고침(시험 파일의 `cd` 실패 처리, 안 쓰는 변수, 주석이 지시문으로 읽힌 것). actionlint 지적 없음.
   - `deploy.sh`: `cd /mnt/c 2>/dev/null;` 여섯 곳을 `|| true`로(컨테이너처럼 `/mnt/c`가 없으면 `set -e`로 연결기 재시작 단계에서 죽었다. 노트북에는 `/mnt/c`가 있어 동작은 같다).
-- 시험: `sh ci-cd/tests/infra_sync_test.sh`(21경우), `sh ci-cd/tests/repo_check.sh`(Windows 작업 폴더면 Git Bash에서). `deploy_test.sh`는 83(32번 써봄 틀 시험 다섯 확인은 PyYAML이 없으면 건너뛰어 78이 된다 → CI는 PyYAML을 깔고, 건너뛰면 실패로 친다).
+- 시험: `sh ci-cd/tests/infra_sync_test.sh`(21경우), `sh ci-cd/tests/repo_check.sh`(Windows 작업 폴더면 Git Bash에서). `deploy_test.sh`는 101(32번 써봄 틀·39번 My GPT 틀 시험은 PyYAML이 없으면 건너뛴다 → CI는 PyYAML을 깔고, 건너뛰면 실패로 친다).
 - 이 PC에서 해 본 것: Windows git으로 받은 폴더(C 드라이브, `autocrlf=true`·`filemode=false`)를 WSL에서 `infra-sync.sh`로 받음 → 받기 전후 WSL git·Windows git 모두 깨끗, `.cmd`는 CRLF. `SYNC_GIT=git.exe`도 됨.
 - 남은 것: main에 합친 뒤 첫 CI 결과, 러너 등록(RUNNER 11번), dry_run → 실제, `INFRA_CD_ENABLED` 켜기. Windows 러너에서 watchdog 시험이 도는지.
+
+## My GPT 자동 배포 틀 (2026-12-03 cicd, **실제 GitHub Actions·노트북 확인은 아직**)
+새 앱 My GPT(`oldcozy/my-gpt`, 비공개, 컨테이너 `my-gpt` 하나, `127.0.0.1:8200`, `/health`)를 루다·써봄과 같은 공통 스크립트로 배포한다.
+- [x] `ci-cd/templates/my-gpt/ci.yml`: `python -m pytest -q`(44개, 가짜 두뇌) + 이미지 빌드 후 켜서 `/health` 확인. GitHub 서버 러너만.
+- [x] `ci-cd/templates/my-gpt/deploy.yml`: `runs-on: [self-hosted, mygpt-laptop]`, `workflow_run`+`workflow_dispatch`(force·dry_run)만. 운영 폴더 `/mnt/d/prod/my-gpt`.
+  연결기·진행 중 작업 기다리기·준비 명령 없음, 디스크 기준은 `deploy.sh` 기본값, `FIRST_FULL: 1`(첫 빌드도 배포가 함 → 노트북 잠금으로 다른 앱 배포와 안 겹침).
+  빌드 `docker compose build my-gpt` → `up -d --no-build`. 빌드 전에 `.env`의 `COMPOSE_FILE`(메모리 한도 512m)이 있는지 본다.
+- [x] `ci-cd/deploy.sh`에 `DEPLOY_SRC_DIR`(+`DEPLOY_SRC_REF`): 비공개 앱 저장소는 노트북 WSL git이 github.com에서 못 받는다(로그인 없음) →
+  러너가 자기 저장소를 기본 토큰으로 받아 둔 폴더에서 가져온다(infra 자동 받기와 같은 방식, 노트북에 토큰 없음). 안 주면 지금까지와 같다(루다·써봄 그대로).
+- [x] `ci-cd/templates/my-gpt/README.md`(my-gpt 세션·사용자가 할 것, my-gpt에서 확인·고칠 것, 백업 의견), `ci-cd/RUNNER.md` 12번(운영 폴더 받기·`.env`·디스크 확인·러너 등록·첫 배포).
+- [x] 시험: `deploy_test.sh` 38번(`DEPLOY_SRC_DIR`), 39번(My GPT 틀의 env를 그대로 읽음) → 전체 101.
+- [ ] 실제: GitHub 설정·`INFRA_READ_TOKEN`·운영 폴더·러너 등록(사용자, RUNNER 12번) → my-gpt 세션이 워크플로 push → 첫 배포.
+- 바깥 공개(Cloudflare 터널·Access)는 하지 않는다(사용자가 나중에). 백업은 틀에 넣지 않았다(의견은 틀 README).
 
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).

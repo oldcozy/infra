@@ -8,6 +8,7 @@
 | 루다 | `oldcozy/import-auto` | `~/actions-runner/ruda` | `ruda-laptop` | `/mnt/d/prod/ruda` |
 | 써봄(10번) | `oldcozy/blog-auto` | `~/actions-runner/sseobom` | `sseobom-laptop` | `/mnt/d/prod/app` |
 | infra(11번) | `oldcozy/infra` | `~/actions-runner/infra` | `infra-laptop` | `/mnt/d/prod/infra` |
+| My GPT(12번) | `oldcozy/my-gpt` | `~/actions-runner/mygpt` | `mygpt-laptop` | `/mnt/d/prod/my-gpt` |
 
 - 명령은 노트북에서 **cmd** 또는 **WSL `sh`** 로 친다(PowerShell 안 씀). `$`로 시작하는 줄은 WSL 안에서 친다.
 - 러너 등록 토큰은 GitHub 화면에서 받아 **노트북 창에 직접** 붙여 넣는다. 채팅·문서·커밋에 넣지 않는다(1시간 뒤 만료되는 일회용).
@@ -371,3 +372,144 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "cd /mn
 
 - 자동 받기만 끄기: 변수 `INFRA_CD_ENABLED` 지우기(또는 값을 `0`으로). 수동 Run workflow는 그대로 된다.
 - 러너 멈추기·지우기: 8번과 같다(폴더만 `infra`). 손으로 받기는 예전처럼 `cd /d D:\prod\infra && git pull`.
+
+## 12. My GPT 올리기: 운영 폴더·러너 등록 (2026-12-03, 써봄 10번·infra 11번에서 실제로 된 명령을 My GPT 이름으로 바꾼 것)
+
+새 앱 My GPT(`oldcozy/my-gpt`, 비공개)를 루다·써봄과 같은 방식으로 자동 배포한다. 컨테이너 하나(`my-gpt`), `127.0.0.1:8200`.
+러너 한 벌 더: 폴더 `~/actions-runner/mygpt`, 이름·라벨 `mygpt-laptop`, 운영 폴더 `D:\prod\my-gpt`(WSL `/mnt/d/prod/my-gpt`).
+아래는 전부 **노트북 cmd에 한 줄씩** 붙여 넣는다(PowerShell 아님). **My GPT 것으로는 아직 실제로 안 돌려 봤다.** 다르게 나오면 그 출력을 보여 준다.
+
+- **첫 빌드는 손으로 하지 않는다.** 12-8에서 Deploy 워크플로가 한다(디스크 여유를 보고, 다른 앱 배포와 겹치지 않게 노트북 잠금을 탄다).
+- **바깥 공개(Cloudflare 터널·Access)는 여기서 하지 않는다.** `.env`의 `COMPOSE_PROFILES`·`CLOUDFLARE_TUNNEL_TOKEN` 줄은 그대로(주석) 둔다.
+
+### 12-0. GitHub 화면 (먼저)
+1. `https://github.com/oldcozy/my-gpt/settings/actions` → **Fork pull request workflows from outside collaborators** → **Require approval for all external contributors** → Save
+   (비공개 저장소라 이 칸이 안 보일 수 있다. 안 보이면 넘어간다.)
+2. 같은 화면 **Workflow permissions** → **Read repository contents and packages permissions** → Save
+3. `https://github.com/oldcozy/my-gpt/settings/secrets/actions` → **New repository secret** → 이름 `INFRA_READ_TOKEN`.
+   값은 `oldcozy/infra`만 읽는 토큰(Contents: Read-only, 9번). 써봄 때 만든 토큰 값을 갖고 있으면 같은 값을 넣어도 되고,
+   없으면 새로 만든다(GitHub → Settings → Developer settings → Fine-grained tokens → 저장소 `oldcozy/infra`만, Contents: Read-only).
+   값은 화면에 직접 넣는다. 채팅·문서에 넣지 않는다.
+
+### 12-1. 운영 폴더 받기
+
+```
+git clone https://github.com/oldcozy/my-gpt.git D:\prod\my-gpt
+```
+
+- 비공개 저장소라 GitHub 로그인 창이 뜰 수 있다(브라우저로 로그인). 이미 로그인돼 있으면 그냥 받아진다.
+- `D:\prod\my-gpt`가 이미 있으면 받지 말고 그 출력을 보여 준다(지우지 않는다).
+
+```
+wsl -d Ubuntu --exec git config --global --add safe.directory /mnt/d/prod/my-gpt
+```
+```
+wsl -d Ubuntu --cd /mnt/d/prod/my-gpt --exec git status --short --branch
+```
+
+- 마지막 줄은 `## main...origin/main` **한 줄만** 나와야 한다. 파일 이름이 나오면 아무것도 고치지 말고 그 출력을 보여 준다.
+- WSL에서 `git fetch`·`git pull`은 **안 되는 것이 정상**이다(비공개인데 WSL git에는 로그인이 없다). 배포는 러너가 받아 둔 폴더에서
+  가져오므로 필요 없다. 손으로 받을 일이 있으면 cmd에서 `git -C D:\prod\my-gpt pull --ff-only`(Windows git).
+
+### 12-2. `.env` 만들기
+
+```
+copy D:\prod\my-gpt\.env.server.example D:\prod\my-gpt\.env
+```
+```
+findstr /B COMPOSE_FILE D:\prod\my-gpt\.env
+```
+
+- 둘째 줄에 `COMPOSE_FILE=compose.yml:compose.server.yml`이 나오면 된다(이 줄이 없으면 배포가 빌드 전에 멈춘다).
+- 값 고치기는 `notepad D:\prod\my-gpt\.env`. 지금은 고칠 것이 없다. 단, 바깥 공개 전에 노트북에서 `http://127.0.0.1:8200`으로
+  로그인해 보려면 `MYGPT_COOKIE_SECURE`를 어떻게 둘지 my-gpt 세션의 답을 따른다(`ci-cd/templates/my-gpt/README.md` "my-gpt에서 확인·고칠 것").
+- `.env`는 저장소에 올라가지 않는 파일이다. 내용을 채팅에 붙여 넣지 않는다.
+
+### 12-3. 첫 빌드 전 디스크·메모리 여유 확인
+
+```
+wsl -d Ubuntu --exec df -h / /mnt/c /mnt/d
+```
+```
+wsl -d Ubuntu --exec free -m
+```
+```
+wsl -d Ubuntu --exec docker system df
+```
+
+- 첫 줄의 **Avail**이 `/` 10G, `/mnt/c` 10G, `/mnt/d` 20G보다 많아야 한다. 모자라면 배포가 "디스크 여유가 모자라요"로 멈춘다
+  (아무것도 안 바뀐다). My GPT 이미지는 약 650MB이고, 빌드 중에는 node 이미지·캐시로 더 쓴다(어림 1~2GB, 노트북에서 잰 값은 아직 없다).
+- 둘째 줄 `available`이 1000(MB)보다 적으면 그 출력을 보여 준다(My GPT는 쉴 때 50~65MB, 한도 512MB).
+- 셋째 줄은 참고용이다(Docker가 쓰는 공간). **아무것도 지우지 않는다**(`prune`은 사용자가 정한 뒤에만).
+
+### 12-4. 러너 받기
+
+1. `https://github.com/oldcozy/my-gpt/settings/actions/runners/new` 열기 → **Linux**, **x64**. 이 화면은 토큰 때문에 계속 열어 둔다.
+2. 폴더 만들기:
+   ```
+   wsl -d Ubuntu --exec sh -c "mkdir -p ~/actions-runner/mygpt"
+   ```
+3. 루다 때 받은 묶음 파일(`runner.tar.gz`)을 푼다:
+   ```
+   wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/mygpt && tar xzf ~/actions-runner/ruda/runner.tar.gz && ls config.sh"
+   ```
+   - `No such file`이면 이름을 본다: `wsl -d Ubuntu --exec sh -c "ls ~/actions-runner/*/*.tar.gz"` → 나온 이름으로 바꿔 넣는다.
+   - 아무것도 없으면 화면 **Download** 칸의 `curl -o ...` 줄을 그대로 넣어 받는다:
+     ```
+     wsl -d Ubuntu --exec sh -c "cd ~/actions-runner/mygpt && <화면의 curl 줄> && tar xzf ./*.tar.gz && ls config.sh"
+     ```
+   끝에 `config.sh`가 나오면 된다.
+
+### 12-5. 등록 (토큰은 화면 **Configure** 칸의 `--token` 뒤 값을 직접 붙여 넣는다. 채팅·문서에 넣지 않는다)
+
+```
+wsl -d Ubuntu --cd /home/young/actions-runner/mygpt --exec ./config.sh --unattended --url https://github.com/oldcozy/my-gpt --token <토큰> --name mygpt-laptop --labels mygpt-laptop --work _work --replace
+```
+
+- `Runner successfully added`·`Settings Saved`가 나오면 된다. 토큰은 1시간 뒤 못 쓴다(다시 받으면 됨).
+
+### 12-6. 서비스로 등록 (WSL이 다시 켜져도 러너가 뜨게)
+
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/mygpt -- sh -c "./svc.sh install young && ./svc.sh start"
+```
+```
+wsl -d Ubuntu -u root --cd /home/young/actions-runner/mygpt --exec ./svc.sh status
+```
+```
+wsl -d Ubuntu --exec systemctl is-enabled actions.runner.oldcozy-my-gpt.mygpt-laptop.service
+```
+
+- 둘째 줄에 `active (running)`, 셋째 줄에 `enabled`가 나오면 된다.
+  셋째 줄이 `not-found`면 서비스 이름이 다른 것이다: `wsl -d Ubuntu --exec sh -c "systemctl list-unit-files | grep actions.runner"`로 본다.
+- GitHub 화면 Settings → Actions → Runners에 `mygpt-laptop`이 **Idle**(초록)로 보이면 된다.
+
+### 12-7. 서비스 조건에서 운영 폴더·docker·Windows 명령이 되는지 (읽기만 하는 확인)
+
+```
+wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$(cat /home/young/actions-runner/mygpt/.path); export PATH; WSL_INTEROP=$(ls -t /run/WSL/*_interop | head -n 1); export WSL_INTEROP; cd /mnt/d/prod/my-gpt && git status --short --branch | head -n 3; test -w .git && echo git-OK; grep -c ^COMPOSE_FILE= .env; docker compose config --services; cmd.exe /c ver"
+```
+
+- `## main...origin/main`, `git-OK`, `1`, `my-gpt`(한 줄만. `cloudflared`가 같이 나오면 `.env`에 터널 프로필이 켜진 것이니 알려 준다),
+  `Microsoft Windows [Version ...]`이 나오면 된다. 아무것도 켜거나 바꾸지 않는다.
+- `dubious ownership`이 나오면 12-1의 `safe.directory` 줄이 안 먹은 것이다(그 출력을 보여 준다).
+
+### 12-8. 첫 배포 (첫 빌드)
+
+1. infra 메인에게: 이 문서가 든 infra 브랜치가 `main`에 합쳐져 push됐는지 확인한다(`deploy.sh`의 `DEPLOY_SRC_DIR`이 있어야 받는다).
+2. my-gpt 세션에 "워크플로를 push해도 된다"고 알린다. push하면 Actions에서 **CI**(시험 + 이미지 빌드 확인, 3~5분) →
+   통과하면 **Deploy**가 자동으로 돈다(시간은 어림). 루다·써봄 배포가 돌고 있으면 끝날 때까지 기다렸다가 시작한다.
+3. Deploy 기록의 "배포" 단계에서 볼 것: `성공 기록이 없는 첫 배포(FIRST_FULL)`, `디스크 여유: ...`, `== 빌드: my-gpt`,
+   `OK  http://127.0.0.1:8200/health`. 실행 요약(Summary)에 "mygpt 배포" 표가 나온다. 첫 빌드는 어림 5~10분(코덱스·이미지 받기. 노트북에서 잰 값은 아직 없다).
+4. 노트북에서 확인:
+   ```
+   curl.exe -s http://127.0.0.1:8200/health
+   ```
+   `{"ok":true}`가 나오면 된다.
+5. 계정 만들기·코덱스 로그인은 my-gpt `docs/SERVER.md` "처음 한 번"(비밀번호는 물어볼 때 직접 친다).
+
+- 위 순서대로면 첫 자동 Deploy가 곧 첫 빌드다(시험 실행 없이). 먼저 시험(dry-run)을 보고 싶으면 순서를 바꾼다:
+  러너 등록(12-5) **전에** my-gpt 세션이 push → Deploy가 러너를 기다리며 줄 서 있으면 Actions에서 그 실행을 **Cancel**
+  → 12-4~12-7 러너 등록 → Actions → Deploy → Run workflow에서 `dry_run` 체크 → 초록이면 `dry_run` 없이 다시 Run.
+- 실패했을 때·손 배포·백업 의견: `ci-cd/templates/my-gpt/README.md`.
+- 멈추기·지우기는 8번과 같다(폴더만 `mygpt`).
