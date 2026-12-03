@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2089,SC2090 # SETUP_CMD·PRE_CMD는 deploy.sh가 sh -c로 돌리는 명령 글자(따옴표째로 넘기는 것이 맞다)
 # deploy.sh 시험: 가짜 앱 저장소(원격 bare + 운영 clone)로 docker·Windows 없이 돌려 본다.
 #   (WSL 또는 리눅스) sh ci-cd/tests/deploy_test.sh
 # 연결기 재시작(schtasks.exe 등)은 실제 Windows 작업을 건드리므로 DRY_RUN으로만 본다.
@@ -22,7 +23,7 @@ git config --global init.defaultBranch >/dev/null 2>&1 || true
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/dev" 2>/dev/null
-cd "$T/dev"
+cd "$T/dev" || exit 2
 printf '* text=auto eol=lf\n*.cmd text eol=crlf\n' > .gitattributes
 mkdir -p backend scripts/server docs
 echo 'v1' > backend/app.py
@@ -118,7 +119,7 @@ base_env; HEALTH_URLS="http://127.0.0.1:$PORT/api/health|nope" DEPLOY_REF=$c6 sh
 grep -q '배포 중 표시 만듦' "$T/out10" && [ ! -e "$DEPLOY_FLAG" ] && ok "실패해도 배포 중 표시 지움" || bad "표시가 남았거나 안 만들어짐"
 
 echo "11. 연결기 코드(.py, .cmd) 변경 → 연결기 재시작 계획(dry-run), .cmd는 CRLF로 받고 작업 트리 깨끗"
-base_env; c7=$(commit scripts/agent.py 'agent v2'); (cd "$T/dev" && printf '@echo off\necho v2\n' > scripts/server/run_agent.cmd && git commit -qam cmd && git push -q origin main); c8=$(git -C "$T/dev" rev-parse HEAD)
+base_env; commit scripts/agent.py 'agent v2' >/dev/null; (cd "$T/dev" && printf '@echo off\necho v2\n' > scripts/server/run_agent.cmd && git commit -qam cmd && git push -q origin main); c8=$(git -C "$T/dev" rev-parse HEAD)
 DRY_RUN=1 DEPLOY_REF=$c8 sh "$DEPLOY" > "$T/out11a" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q 'schtasks.exe /End /TN "fake 연결기"' "$T/out11a" && ok "재시작 계획 출력" || { bad "rc=$rc"; cat "$T/out11a"; }
 AGENT_PATHS_REGEX='^nothing$' DEPLOY_REF=$c8 sh "$DEPLOY" > "$T/out11b" 2>&1; rc=$?
@@ -179,7 +180,7 @@ base_env; c14=$(commit backend/app.py v14)
 DEPLOY_FLAG=/proc/no-such/deploying DEPLOY_REF=$c14 sh "$DEPLOY" > "$T/out18" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '::warning::배포 중 표시를 못 만들었어요' "$T/out18" && ok "경고 후 배포" || { bad "rc=$rc"; cat "$T/out18"; }
 base_env; c15=$(commit backend/app.py v15)
-DEPLOY_FLAG= DEPLOY_REF=$c15 sh "$DEPLOY" > "$T/out18b" 2>&1; rc=$?
+DEPLOY_FLAG='' DEPLOY_REF=$c15 sh "$DEPLOY" > "$T/out18b" 2>&1; rc=$?
 [ $rc -eq 0 ] && ! grep -q '배포 중 표시' "$T/out18b" && ok "빈 값이면 표시 안 함" || { bad "rc=$rc"; cat "$T/out18b"; }
 
 echo "19. BUSY_APP: busy-count.sh(출력 '루다 써봄')에서 이 앱 칸만 씀"
@@ -429,7 +430,8 @@ EOS
   (cd "$T/dev" && mkdir -p backend/alembic/versions && echo m > backend/alembic/versions/0034_x.py && echo a32 > scripts/trial_agent.py && git add -A && git commit -qm tpl && git push -q origin main)
   c32=$(git -C "$T/dev" rev-parse HEAD)
   PATH="$FT:$PATH" DEPLOY_REF=$c32 sh "$DEPLOY" > "$T/out32" 2>&1; rc=$?
-  dump=$(ls "$T/backups"/before-"$(printf %.7s "$c32")"-*.dump 2>/dev/null | head -n 1)
+  # shellcheck disable=SC2012 # 시험이 만든 덤프 하나를 찾는 것뿐
+  dump=$(ls "$T/backups/before-$(printf %.7s "$c32")-"*.dump 2>/dev/null | head -n 1)
   if [ $rc -eq 0 ] && [ -n "$dump" ] && [ "$(stat -c %s "$dump")" = 4096 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(head_prod)" = "$c32" ] \
      && grep -q '== sseobom 배포 시작' "$T/out32" && grep -q '진행 중 작업 없음' "$T/out32" && grep -q '빌드 출력 frontend' "$T/out32" \
      && [ "$(build_order)" = "$want_order" ] && grep -q '== 빌드: backend (지금 / 여유 [0-9.]*GB)' "$T/out32" \

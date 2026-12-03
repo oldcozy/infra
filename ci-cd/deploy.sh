@@ -522,7 +522,7 @@ list_agent_pids() {
 agent_pidfile_path() {
   [ -n "$AGENT_PIDFILE" ] || return 0
   case "$AGENT_PIDFILE" in /*) printf '%s\n' "$AGENT_PIDFILE"; return 0 ;; esac
-  _w=$(cd /mnt/c 2>/dev/null; timeout 20 cmd.exe /c "echo $AGENT_PIDFILE" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+  _w=$(cd /mnt/c 2>/dev/null || true; timeout 20 cmd.exe /c "echo $AGENT_PIDFILE" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
   case "$_w" in ''|*%*) return 0 ;; esac
   wslpath -u "$_w" 2>/dev/null || true
 }
@@ -530,7 +530,7 @@ read_pid() { if [ -n "$1" ] && [ -f "$1" ]; then tr -dc '0-9' < "$1"; fi; }
 # 그 PID가 python으로 살아 있는가(tasklist는 PowerShell 없이 된다)
 pid_alive() {
   [ -n "$1" ] || return 1
-  (cd /mnt/c 2>/dev/null; timeout 20 tasklist.exe /FI "PID eq $1" /NH /FO CSV 2>/dev/null) | tr -d '\r' | grep -qi '^"py'
+  (cd /mnt/c 2>/dev/null || true; timeout 20 tasklist.exe /FI "PID eq $1" /NH /FO CSV 2>/dev/null) | tr -d '\r' | grep -qi '^"py'
 }
 
 # new_pid_seen <초>: PID 파일에 옛 것과 다른 PID가 적히고 그 프로세스가 살아 있을 때까지 기다린다
@@ -543,7 +543,7 @@ new_pid_seen() {
   done
   return 1
 }
-kill_pid() { (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$1" /F) >/dev/null 2>&1; }
+kill_pid() { (cd /mnt/c 2>/dev/null || true; taskkill.exe /PID "$1" /F) >/dev/null 2>&1; }
 
 agent_result="안 함"
 pidfile=""; old_pid=""; new_pid=""
@@ -569,7 +569,7 @@ if [ "$do_agent" = 1 ]; then
     # 작업을 끝내도 python이 남았으면(묶기 실패) 줄 잠금 때문에 새 연결기가 못 뜨므로 PID 파일의 그 PID만 끈다.
     # schtasks가 러너에서 안 되더라도 PID를 끄면 살아 있는 실행기가 연결기를 다시 켠다(그때는 경고만).
     agent_result="재시작 실패(새 연결기 PID가 안 보임)"
-    if (cd /mnt/c 2>/dev/null; schtasks.exe /End /TN "$AGENT_TASK") >/dev/null 2>&1; then say "작업 끝냄(실행기와 묶인 연결기가 같이 꺼짐)"
+    if (cd /mnt/c 2>/dev/null || true; schtasks.exe /End /TN "$AGENT_TASK") >/dev/null 2>&1; then say "작업 끝냄(실행기와 묶인 연결기가 같이 꺼짐)"
     else say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"; fi
     if [ -n "$old_pid" ]; then
       for _ in 1 2 3 4 5; do pid_alive "$old_pid" || break; sleep 2; done
@@ -581,7 +581,7 @@ if [ "$do_agent" = 1 ]; then
       sleep 3
     fi
     run_ok=1
-    (cd /mnt/c 2>/dev/null; schtasks.exe /Run /TN "$AGENT_TASK") >/dev/null 2>&1 || run_ok=0
+    (cd /mnt/c 2>/dev/null || true; schtasks.exe /Run /TN "$AGENT_TASK") >/dev/null 2>&1 || run_ok=0
     if new_pid_seen "$AGENT_START_WAIT_SEC"; then
       agent_result="다시 켬"; say "새 연결기 PID $new_pid"
       [ "$run_ok" = 1 ] || warn "작업 켜기(schtasks)는 실패했지만 살아 있던 실행기가 연결기를 다시 켰어요. 실행기 파일이 바뀌었다면 옛 실행기로 돌아요(작업 '$AGENT_TASK' 확인)."
@@ -616,7 +616,7 @@ if [ "$do_agent" = 1 ]; then
     schtasks.exe /End /TN "$AGENT_TASK" >/dev/null 2>&1 || say "작업 끝내기 응답이 없거나 이미 꺼져 있음(계속)"
     pids=$(list_agent_pids | cut -d, -f1)
     for p in $pids; do
-      if (cd /mnt/c 2>/dev/null; taskkill.exe /PID "$p" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
+      if (cd /mnt/c 2>/dev/null || true; taskkill.exe /PID "$p" /F) >/dev/null 2>&1; then say "연결기 프로세스 끔: PID $p"
       else say "PID $p 끄기 실패(이미 꺼졌을 수 있음)"; fi
     done
     sleep 3
