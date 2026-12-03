@@ -27,7 +27,7 @@ chmod 600 "$dir/oci_api_key.pem"
 tr -d '\r' < "$conf_src" | sed '1s/^\xEF\xBB\xBF//' | grep -v '^[[:space:]]*key_file' > "$dir/config.tmp"
 grep -q '^\[' "$dir/config.tmp" || { rm -f "$dir/config.tmp"; echo "설정 글에 [DEFAULT] 줄이 없다" >&2; exit 2; }
 for k in user fingerprint tenancy region; do
-  grep -q "^[[:space:]]*$k[[:space:]]*=" "$dir/config.tmp" || { rm -f "$dir/config.tmp"; echo "설정 글에 $k 줄이 없다" >&2; exit 2; }
+  grep -q "^[[:space:]]*${k}[[:space:]]*=" "$dir/config.tmp" || { rm -f "$dir/config.tmp"; echo "설정 글에 $k 줄이 없다" >&2; exit 2; }
 done
 printf 'key_file=%s\n' "$dir/oci_api_key.pem" >> "$dir/config.tmp"
 mv "$dir/config.tmp" "$dir/config"

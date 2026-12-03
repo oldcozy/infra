@@ -37,6 +37,8 @@ count_sseobom() {
         fi
     done
     # 2) app.ops가 없는 옛 버전(No module named app.ops): SQL로 센다. 워커가 글 쓰는 중인지는 여기서 못 센다
+    # $POSTGRES_USER·$POSTGRES_DB는 컨테이너 안에서 풀려야 해서 작은따옴표로 둔다
+    # shellcheck disable=SC2016
     out=$(timeout 30 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA' 2>/dev/null <<'SQL' | first_number
 select (select count(*) from trial_executions where status in ('starting','running'))
      + (select count(*) from trial_picks where status='running')
