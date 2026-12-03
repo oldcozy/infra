@@ -78,8 +78,16 @@ if not defined AGENT_PID_DEAD_LOG set "AGENT_PID_DEAD_LOG=3"
 rem 연결 상태 주소(앱이 알려 준다. 비어 있으면 안 봄). 로그인 없이 200, 본문 첫 줄에 숫자 넷이나 다섯:
 rem   "붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수 [로그인풀린서비스수]"   예: 1 1 12 0
 rem   마지막응답뒤초가 999999(루다: 서버가 켜진 뒤 한 번도 못 들음)나 -1(써봄 제안: 기록 없음)이면 "모름"으로 본다
-rem   루다: import-auto 5b09bfd(12-03)부터 있음. 써봄: 아직 없음(제안은 /health/agent.txt, 숫자 다섯) → 생기면 SSEOBOM_AGENT_STATUS를 채운다
+rem   200이 아니면(써봄은 DB를 못 읽으면 503과 "-1 -1 -1 -1 -1") "못 물어봄"으로 본다. 둘째 줄부터는 읽지 않는다(써봄은 둘째 줄이 한글 칸 설명)
+rem   <앱>_AGENT_STATUS      첫째 주소
+rem   <앱>_AGENT_STATUS_ALT  둘째 주소(비면 첫째만). 첫째가 응답하지 않거나 200이 아닐 때만 본다. health와 같은 생각(둘 중 하나)
+rem 루다: import-auto 5b09bfd(12-03)부터 있음. 숫자 넷
 if not defined RUDA_AGENT_STATUS set "RUDA_AGENT_STATUS=http://127.0.0.1:8100/api/agent/status.txt"
+rem 써봄: blog-auto f6f803c(12-03)부터 있음. 숫자 다섯(다섯째 = 로그인이 풀린 서비스 수).
+rem   health와 같은 순서: Tailscale 주소 먼저(Aside가 일하는 동안 127.0.0.1:8000이 거부되는 일이 있음), 안 되면 127.0.0.1
+rem   노트북 Tailscale 주소가 바뀌면 SSEOBOM_HEALTH와 함께 여기도 고친다
+if not defined SSEOBOM_AGENT_STATUS set "SSEOBOM_AGENT_STATUS=http://100.118.184.104:8000/health/agent.txt"
+if not defined SSEOBOM_AGENT_STATUS_ALT set "SSEOBOM_AGENT_STATUS_ALT=http://127.0.0.1:8000/health/agent.txt"
 rem 붙음이 0인 채로 이 분 동안 이어지면 watchdog.log에 한 줄(배포 표시가 있는 동안은 세지 않음: 백엔드를 다시 켠 직후 잠깐은 0이 정상)
 if not defined AGENT_OFF_LOG set "AGENT_OFF_LOG=3"
 

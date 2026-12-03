@@ -210,8 +210,16 @@ set "S4="
 set "S5="
 set "GOT="
 set "SF=%STATE_DIR%\status.tmp"
+rem 첫째 주소가 응답하지 않거나 200이 아니면(-f) 둘째 주소(_AGENT_STATUS_ALT, 비면 안 봄)를 본다
+set "SU2=!%~2_AGENT_STATUS_ALT!"
 curl.exe -s -f -m 5 "!SU!" > "%SF%" 2>nul
-if not errorlevel 1 for /f "usebackq tokens=1-5" %%a in ("%SF%") do if not defined GOT (
+set "SRC=!errorlevel!"
+if not "!SRC!"=="0" if defined SU2 (
+    curl.exe -s -f -m 5 "!SU2!" > "%SF%" 2>nul
+    set "SRC=!errorlevel!"
+)
+rem 첫 줄만 읽는다(써봄은 둘째 줄이 한글 칸 설명)
+if "!SRC!"=="0" for /f "usebackq tokens=1-5" %%a in ("%SF%") do if not defined GOT (
     set "GOT=1"
     set "S1=%%a"
     set "S3=%%c"

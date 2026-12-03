@@ -25,6 +25,11 @@ LAPTOP = WATCHDOG_DIR.parent
 REPO = LAPTOP.parent
 
 
+# 써봄 /health/agent.txt 꼴: 첫 줄 숫자 다섯, 둘째 줄은 한글 칸 설명(읽지 않아야 한다)
+SSEOBOM_LINE2 = "붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수 로그인풀린서비스수\n"
+SSEOBOM_OK = "1 1 0 0 0\n" + SSEOBOM_LINE2
+
+
 class Health(http.server.BaseHTTPRequestHandler):
     """길(path)마다 정해 둔 상태코드·본문을 돌려준다. 정해 두지 않은 길은 200."""
 
@@ -86,8 +91,12 @@ class Box:
         # 루다 연결 상태 주소는 config.cmd에 기본값이 있다 → 시험에서는 로컬 서버로 돌린다(기본 응답: 붙어 있음)
         self.env["RUDA_AGENT_STATUS"] = base + "/ruda-status"
         self.server.answers["/ruda-status"] = (200, "1 1 3 0\n")
-        for name in ("SSEOBOM_AGENT_STATUS", "ASIDE_AUTOSTART"):
-            self.env.pop(name, None)
+        # 써봄도 기본값이 있다(주소 둘) → 로컬 서버로. 기본 응답은 써봄 꼴(숫자 다섯 + 둘째 줄 한글 설명)
+        self.env["SSEOBOM_AGENT_STATUS"] = base + "/sseobom-status"
+        self.env["SSEOBOM_AGENT_STATUS_ALT"] = base + "/sseobom-status-alt"
+        self.server.answers["/sseobom-status"] = (200, SSEOBOM_OK)
+        self.server.answers["/sseobom-status-alt"] = (200, SSEOBOM_OK)
+        self.env.pop("ASIDE_AUTOSTART", None)
         # 기본: WSL 켜져 있음, Aside 켜져 있음
         self.touch("running")
         self.tasks(['"Aside.exe","10","Console","1","100 K"', '"aside-daemon.exe","11","Console","1","100 K"'])
@@ -545,7 +554,7 @@ class HostCheckTest(Base):
         self.assertEqual(h['laptop_agent_pidfile_present{app="sseobom"}'], "0")
         self.assertEqual(h['laptop_agent_pid_alive{app="sseobom"}'], "0")
         self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
-        self.assertNotIn('laptop_agent_connected{app="sseobom"}', h)  # 주소가 비어 있으면 안 봄
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "1")
         b.touch("sseobom-agent.pid", "222")  # 그 번호의 프로세스가 없음
         b.touch("ruda-agent.pid", "333")  # 번호는 살아 있지만 python이 아님(번호가 다른 프로그램에 다시 쓰임)
         b.run(times=2)
@@ -568,6 +577,7 @@ class HostCheckTest(Base):
         b.answer("/agent-bad", 500, "oops")
         b.env["RUDA_AGENT_STATUS"] = b.base + "/agent-ok"
         b.env["SSEOBOM_AGENT_STATUS"] = b.base + "/agent-bad"
+        b.env["SSEOBOM_AGENT_STATUS_ALT"] = b.base + "/agent-bad"
         b.run()
         h = self.host()
         self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
@@ -581,7 +591,6 @@ class HostCheckTest(Base):
     def test_agent_status_formats(self):
         """루다(숫자 넷, 못 들었으면 999999)와 써봄 제안(숫자 다섯, 기록 없으면 -1)을 둘 다 읽는다"""
         b = self.b
-        b.env["SSEOBOM_AGENT_STATUS"] = b.base + "/sseobom-status"
         b.answer("/ruda-status", 200, "0 0 999999 0\n")  # 백엔드를 다시 켠 직후
         b.answer("/sseobom-status", 200, "1 1 -1 2 1\n")  # 기록 없음, 작업 2개, 로그인 풀린 서비스 1개
         b.run()
@@ -602,6 +611,49 @@ class HostCheckTest(Base):
         self.assertEqual(h['laptop_agent_busy_jobs{app="ruda"}'], "1")
         self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "-1")
         self.assertEqual(b.log(), "")
+
+    def test_sseobom_status_real_values_and_korean_second_line(self):
+        """써봄 실제 값(12-03): 둘째 줄이 한글이어도 첫 줄만 읽고, 화면에 아무 말도 하지 않는다(run이 확인)"""
+        b = self.b
+        for body, conn, seen, out in (("0 0 -1 0 0\n", "0", None, "0"),   # 연결 기록 없음
+                                      ("1 1 0 0 0\n", "1", "0", "0"),     # heartbeat 직후
+                                      ("1 1 0 0 1\n", "1", "0", "1")):    # 무신사 로그인 풀림
+            b.answer("/sseobom-status", 200, body + SSEOBOM_LINE2)
+            b.run()
+            h = self.host()
+            self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], conn, body)
+            self.assertEqual(h.get('laptop_agent_last_seen_seconds{app="sseobom"}'), seen, body)
+            self.assertEqual(h['laptop_agent_busy_jobs{app="sseobom"}'], "0", body)
+            self.assertEqual(h['laptop_agent_logged_out_services{app="sseobom"}'], out, body)
+        self.assertEqual(b.log(), "")
+        raw = (b.metrics / "host.prom").read_bytes()
+        self.assertTrue(raw.isascii())  # 둘째 줄 한글이 지표 파일에 섞이지 않음
+
+    def test_sseobom_status_falls_back_to_second_url(self):
+        """첫째 주소(Tailscale)가 안 되면 둘째(127.0.0.1)를 본다. 둘 다 안 되면 못 물어봄(-1), '안 붙음'으로 세지 않는다"""
+        b = self.b
+        b.env["SSEOBOM_AGENT_STATUS"] = "http://127.0.0.1:9/health/agent.txt"  # 닫힌 포트
+        b.answer("/sseobom-status-alt", 200, "1 1 7 2 0\n" + SSEOBOM_LINE2)
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "1")
+        self.assertEqual(h['laptop_agent_last_seen_seconds{app="sseobom"}'], "7")
+        self.assertEqual(h['laptop_agent_busy_jobs{app="sseobom"}'], "2")
+        # DB를 못 읽으면 503과 "-1 -1 -1 -1 -1" → 200이 아니므로 둘째를 보고, 둘째도 503이면 못 물어봄
+        b.env["SSEOBOM_AGENT_STATUS"] = b.base + "/sseobom-status"
+        b.answer("/sseobom-status", 503, "-1 -1 -1 -1 -1\n" + SSEOBOM_LINE2)
+        b.answer("/sseobom-status-alt", 503, "-1 -1 -1 -1 -1\n" + SSEOBOM_LINE2)
+        b.run(times=4)
+        h = self.host()
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "-1")
+        self.assertNotIn('laptop_agent_busy_jobs{app="sseobom"}', h)
+        self.assertNotIn('laptop_agent_logged_out_services{app="sseobom"}', h)
+        self.assertEqual(b.log(), "")  # 4분 이어져도 "붙어 있지 않음"으로 적지 않음
+        # 첫째가 503이어도 둘째가 200이면 그 값을 쓴다
+        b.answer("/sseobom-status-alt", 200, "0 1 50 0 0\n" + SSEOBOM_LINE2)
+        b.run(times=3)
+        self.assertEqual(self.host()['laptop_agent_connected{app="sseobom"}'], "0")
+        self.assertEqual(self.count("sseobom 연결기가 서버에 붙어 있지 않음(3분째. 서버는 응답함, 마지막 소식 50초 전)"), 1)
 
     def test_agent_not_attached_logs_after_3_minutes_but_not_during_deploy(self):
         b = self.b
