@@ -541,6 +541,125 @@ c37=$(commit backend/app.py v37)
 DEPLOY_REF=$c37 sh "$DEPLOY" > "$T/out37b" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '::warning::마지막 성공 배포 기록.*조상이 아니에요' "$T/out37b" && [ "$(runs)" = $((n0 + 2)) ] && [ "$(ok_ref)" = "$c37" ] \
   && ok "경고 후 HEAD부터 세어 배포, 기록을 바로잡음" || { bad "rc=$rc"; cat "$T/out37b"; }
+# ===================== My GPT(비공개 저장소, 연결기·진행 중 작업 없음) =====================
+
+# 러너가 actions/checkout으로 받아 둔 폴더 흉내: origin/main이 있는 clone. 새 커밋을 만든 뒤 src_sync로 맞춘다
+git clone -q "$T/origin.git" "$T/src38"
+src_sync() { git -C "$T/src38" fetch -q origin; }
+# 운영 폴더의 origin은 못 가는 곳으로(비공개 저장소 + 로그인 없는 WSL git 흉내). 시험 뒤 되돌린다
+git -C "$T/prod" remote set-url origin "$T/no-such-remote.git"
+
+echo "38. DEPLOY_SRC_DIR: origin에 못 가도 러너가 받은 폴더에서 가져와 받음 / 폴더가 없거나 그 커밋이 없으면 받지 않고 실패"
+base_env; n0=$(runs)
+c38=$(commit backend/app.py v38); src_sync
+DEPLOY_REF=$c38 sh "$DEPLOY" > "$T/out38z" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q 'git fetch에 실패' "$T/out38z" && [ "$(runs)" = "$n0" ] && ok "DEPLOY_SRC_DIR 없이는 fetch 실패(비공개 흉내가 맞음)" || { bad "rc=$rc"; cat "$T/out38z"; }
+DEPLOY_SRC_DIR="$T/src38" DEPLOY_REF=$c38 sh "$DEPLOY" > "$T/out38" 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ "$(head_prod)" = "$c38" ] && [ "$(runs)" = $((n0 + 1)) ] && grep -q '러너가 받은 폴더' "$T/out38" \
+   && [ "$(git -C "$T/prod" rev-parse origin/main)" = "$c38" ]; then
+  ok "로컬 폴더에서 가져와 받고 빌드, origin/main 자리도 그 커밋"
+else bad "rc=$rc"; cat "$T/out38"; fi
+c38b=$(commit backend/app.py v38b); before=$(head_prod)
+DEPLOY_SRC_DIR="$T/src38" DEPLOY_REF=$c38b sh "$DEPLOY" > "$T/out38b" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && grep -q '받을 커밋을 못 찾았어요' "$T/out38b" && ok "러너 폴더에 그 커밋이 없음 → 받지 않고 실패" || { bad "rc=$rc"; cat "$T/out38b"; }
+DEPLOY_SRC_DIR="$T/none38" DEPLOY_REF=$c38b sh "$DEPLOY" > "$T/out38c" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(head_prod)" = "$before" ] && grep -q '러너가 받은 앱 저장소 폴더가 없어요' "$T/out38c" && ok "러너 폴더 없음 → 받지 않고 실패" || { bad "rc=$rc"; cat "$T/out38c"; }
+src_sync
+DEPLOY_SRC_DIR="$T/src38" sh "$DEPLOY" > "$T/out38d" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c38b" ] && ok "DEPLOY_REF 없이(수동) → 러너 폴더의 main 끝을 받음" || { bad "rc=$rc"; cat "$T/out38d"; }
+
+echo "39. My GPT 틀(templates/my-gpt/deploy.yml)의 설정 그대로: 첫 배포는 전부 → 받기 → 이미지 하나 빌드 → 켜기 → /health"
+if python3 -c 'import yaml' 2>/dev/null; then
+  base_env; unset SETUP_SKIP_REGEX AGENT_PATHS_REGEX AGENT_TASK AGENT_CMDLINE DISK_MIN_FREE_GB
+  python3 - "$HERE/templates/my-gpt/deploy.yml" > "$T/tpl39.env" <<'PY'
+import shlex, sys, yaml
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+job = doc["jobs"]["deploy"]
+assert job["runs-on"] == ["self-hosted", "mygpt-laptop"], job["runs-on"]
+assert set(doc[True]) == {"workflow_run", "workflow_dispatch"}, doc[True]
+env = [s for s in job["steps"] if "env" in s][0]["env"]
+for k, v in env.items():
+    if "${{" not in str(v):
+        print(f"export {k}={shlex.quote(str(v))}")
+PY
+  rc=$?
+  . "$T/tpl39.env"
+  if [ $rc -eq 0 ] && [ "$APP_NAME" = mygpt ] && [ "$APP_DIR" = /mnt/d/prod/my-gpt ] && [ "$FIRST_FULL" = 1 ] \
+     && [ "$HEALTH_URLS" = 'http://127.0.0.1:8200/health|true' ] && [ "$WIN_HEALTH_URLS" = 'http://127.0.0.1:8200/health' ] \
+     && [ -z "${DISK_MIN_FREE_GB+x}" ] && ! grep -Eq '^export (BUSY_|AGENT_|PRE_|DISK_MIN_FREE_GB|DEPLOY_GIT)' "$T/tpl39.env" \
+     && grep -q 'DEPLOY_SRC_DIR: \${{ github.workspace }}/.src' "$HERE/templates/my-gpt/deploy.yml"; then
+    ok "틀: 러너 mygpt-laptop, workflow_run·workflow_dispatch만, 운영 폴더·8200/health, FIRST_FULL=1, 디스크는 기본값, 연결기·진행 중 작업·준비 명령 없음"
+  else bad "틀의 값이 다름(rc=$rc)"; cat "$T/tpl39.env"; fi
+  # 노트북 경로·주소만 시험용으로 바꾼다(명령·정규식은 틀 그대로)
+  echo '{"ok":true}' > "$T/www/health"
+  export APP_DIR="$T/prod" HEALTH_URLS="http://127.0.0.1:$PORT/health|true" HEALTH_TIMEOUT_SEC=3 WIN_HEALTH_URLS="http://127.0.0.1:$PORT/health"
+  export DISK_MIN_FREE_GB="$T:0" DEPLOY_SRC_DIR="$T/src38"
+  FT39="$T/faketpl39"; mkdir -p "$FT39"; cp "$FW/curl.exe" "$FT39/"
+  cat > "$FT39/docker" <<EOS
+#!/bin/sh
+echo "docker \$*" >> "$T/docker.log"
+case "\$*" in
+  "compose build my-gpt") if [ -f "$T/build_fail_39" ]; then echo "빌드 오류"; exit 17; fi; echo "빌드 출력 my-gpt" ;;
+  "compose up -d --no-build") echo "켜기 출력"; echo setup-ran >> "$T/setup.log" ;;
+  *"up -d"*|*" build"*) echo "틀과 다른 빌드·켜기: \$*"; exit 99 ;;
+esac
+EOS
+  chmod +x "$FT39"/*
+  order39() { grep -E '^docker compose (build|up|restart) ' "$T/docker.log" | sed 's/^docker compose //' | tr '\n' '|'; }
+  want39='build my-gpt|up -d --no-build|'
+  printf 'COMPOSE_FILE=compose.yml:compose.server.yml\nMYGPT_EFFORT=low\n' > "$T/prod/.env"
+  touch "$T/win127_ok"
+
+  # 첫 배포: 성공 기록 없음 + 문서만 바뀜 → FIRST_FULL로 빌드·켜기
+  git -C "$T/prod" update-ref -d refs/infra-deploy/last-ok; : > "$T/docker.log"; n0=$(runs)
+  c39=$(commit docs/SERVER.md d39); src_sync
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39 sh "$DEPLOY" > "$T/out39" 2>&1; rc=$?
+  if [ $rc -eq 0 ] && [ "$(head_prod)" = "$c39" ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(order39)" = "$want39" ] && [ "$(ok_ref)" = "$c39" ] \
+     && grep -q '== mygpt 배포 시작' "$T/out39" && grep -q 'FIRST_FULL' "$T/out39" && grep -q '러너가 받은 폴더' "$T/out39" \
+     && grep -q '== 빌드: my-gpt (지금 / 여유 [0-9.]*GB)' "$T/out39" && grep -q '빌드 출력 my-gpt' "$T/out39" && grep -q '경고 0개' "$T/out39"; then
+    ok "첫 배포(기록 없음): 문서만 바뀌어도 빌드 my-gpt → 켜기 → 확인, 성공 기록 생김"
+  else bad "rc=$rc order=$(order39)"; cat "$T/out39" "$T/docker.log"; fi
+  # 문서·시험·예시 파일만 → 받기만
+  : > "$T/docker.log"; n0=$(runs)
+  commit tests/test_api.py t39 > /dev/null; commit .env.server.example e39 > /dev/null; c39b=$(commit docs/SERVER.md d39b); src_sync
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39b sh "$DEPLOY" > "$T/out39b" 2>&1; rc=$?
+  [ $rc -eq 0 ] && [ "$(head_prod)" = "$c39b" ] && [ "$(runs)" = "$n0" ] && [ -z "$(order39)" ] && [ "$(ok_ref)" = "$c39b" ] \
+    && ok "문서·시험·예시 파일만 바뀜 → 받기만(빌드 없음)" || { bad "rc=$rc order=$(order39)"; cat "$T/out39b"; }
+  # 이미지에 들어가는 파일마다 빌드
+  for f39 in app/main.py requirements.txt Dockerfile compose.server.yml .dockerignore; do
+    : > "$T/docker.log"; n0=$(runs); c39c=$(commit "$f39" "x39 $f39"); src_sync
+    PATH="$FT39:$PATH" DEPLOY_REF=$c39c sh "$DEPLOY" > "$T/out39c" 2>&1; rc=$?
+    [ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(order39)" = "$want39" ] && ok "$f39 변경 → 빌드·켜기" || { bad "$f39 rc=$rc order=$(order39)"; cat "$T/out39c"; }
+  done
+  # .env에 COMPOSE_FILE이 없으면(메모리 한도 없이 뜸) 빌드 전에 멈춤. .env 값은 찍지 않음
+  printf 'MYGPT_EFFORT=secret-looking-value\n' > "$T/prod/.env"; : > "$T/docker.log"; n0=$(runs); c39d=$(commit app/main.py x39d); src_sync
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39d sh "$DEPLOY" > "$T/out39d" 2>&1; rc=$?
+  [ $rc -ne 0 ] && [ "$(runs)" = "$n0" ] && [ -z "$(order39)" ] && grep -q 'COMPOSE_FILE=compose.yml:compose.server.yml 줄이 없어요' "$T/out39d" \
+    && ! grep -q 'secret-looking-value' "$T/out39d" && [ "$(ok_ref)" = "$c39c" ] \
+    && ok ".env에 COMPOSE_FILE 없음 → 빌드·켜기 안 하고 실패, 값은 안 찍음" || { bad "rc=$rc order=$(order39)"; cat "$T/out39d"; }
+  # 빌드 실패 → 켜지 않음. 고친 뒤 같은 커밋으로 다시 → 못 끝낸 빌드를 다시
+  printf 'COMPOSE_FILE=compose.yml:compose.server.yml\n' > "$T/prod/.env"; : > "$T/docker.log"; touch "$T/build_fail_39"
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39d sh "$DEPLOY" > "$T/out39e" 2>&1; rc=$?
+  [ $rc -ne 0 ] && [ "$(order39)" = 'build my-gpt|' ] && grep -q '빌드 실패: my-gpt' "$T/out39e" && [ "$(ok_ref)" = "$c39c" ] \
+    && ok "빌드 실패 → 켜기 안 함(컨테이너 그대로), 성공 기록은 옛 커밋" || { bad "rc=$rc order=$(order39)"; cat "$T/out39e"; }
+  rm -f "$T/build_fail_39"; : > "$T/docker.log"; n0=$(runs)
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39d sh "$DEPLOY" > "$T/out39f" 2>&1; rc=$?
+  [ $rc -eq 0 ] && [ "$(runs)" = $((n0 + 1)) ] && [ "$(order39)" = "$want39" ] && [ "$(ok_ref)" = "$c39d" ] && grep -q '끝까지 성공하지 못한 배포' "$T/out39f" \
+    && ok "다음 실행: 새 커밋이 없어도 다시 빌드 → 켜기, 성공 기록 갱신" || { bad "rc=$rc order=$(order39)"; cat "$T/out39f"; }
+  # Windows 쪽에서만 안 닿음 → my-gpt만 한 번 재시작, 그래도 안 되면 실패
+  rm -f "$T/win127_ok"; : > "$T/docker.log"; c39g=$(commit app/main.py x39g); src_sync
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39g sh "$DEPLOY" > "$T/out39g" 2>&1; rc=$?
+  [ $rc -ne 0 ] && [ "$(order39)" = "${want39}restart my-gpt|" ] && ok "Windows 쪽만 실패 → my-gpt 한 번 재시작 뒤에도 안 되면 실패로 알림" || { bad "rc=$rc order=$(order39)"; cat "$T/out39g"; }
+  touch "$T/win127_ok"
+  # dry-run: 아무것도 안 바꿈
+  : > "$T/docker.log"; c39h=$(commit app/main.py x39h); src_sync; before=$(head_prod)
+  PATH="$FT39:$PATH" DEPLOY_REF=$c39h DRY_RUN=1 sh "$DEPLOY" > "$T/out39h" 2>&1; rc=$?
+  [ $rc -eq 0 ] && [ "$(head_prod)" = "$before" ] && [ -z "$(order39)" ] && grep -q '(dry-run)' "$T/out39h" && ok "dry-run: 받기·빌드 없이 할 일만 찍음" || { bad "rc=$rc"; cat "$T/out39h"; }
+  rm -f "$T/prod/.env"
+else
+  echo "  - python3 yaml이 없어 건너뜀"
+fi
+git -C "$T/prod" remote set-url origin "$T/origin.git"
 [ -z "$(git -C "$T/prod" status --porcelain)" ] && ok "모든 시험 뒤 운영 폴더 작업 트리 깨끗(기록은 .git 안)" || { bad "작업 트리가 더러움"; git -C "$T/prod" status --short; }
 
 echo

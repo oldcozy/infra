@@ -5,3 +5,4 @@ self-hosted-runner:
     - ruda-laptop
     - sseobom-laptop
     - infra-laptop
+    - mygpt-laptop
