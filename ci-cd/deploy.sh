@@ -16,6 +16,10 @@
 #   DEPLOY_REF           받을 커밋. 워크플로가 github.sha를 넘긴다(CI가 통과한 그 커밋만). 비면 origin/$DEPLOY_BRANCH
 #   DEPLOY_BRANCH        기본 main
 #   DEPLOY_GIT           git 명령. 기본 git(WSL). 노트북 저장소가 WSL git에서 전부 바뀐 것처럼 보이면 git.exe
+#   DEPLOY_SRC_DIR       (비공개 앱 저장소용) 러너가 actions/checkout으로 받아 둔 앱 저장소 폴더. 있으면 github.com(origin)이
+#                        아니라 이 로컬 폴더에서 가져온다 → 노트북 WSL git에 로그인·토큰이 없어도 된다(My GPT).
+#                        checkout은 fetch-depth: 0(전체 기록)이어야 한다. 가져온 것은 origin/$DEPLOY_BRANCH 자리에 적는다
+#   DEPLOY_SRC_REF       그 폴더에서 가져올 참조. 기본 refs/remotes/origin/$DEPLOY_BRANCH
 #   SETUP_CMD*           APP_DIR에서 실행할 빌드·실행 명령 (예: sh scripts/server/setup.sh https://...)
 #   SETUP_SKIP_REGEX     바뀐 파일이 전부 이 정규식(grep -E)에 맞으면 SETUP_CMD를 건너뜀. 비면 항상 실행
 #   SETUP_PATHS_REGEX    (SETUP_SKIP_REGEX 대신) 바뀐 파일 중 하나라도 이 정규식에 맞을 때만 SETUP_CMD 실행(써봄: 앱 코드만)
@@ -109,6 +113,8 @@ APP_DIR=${APP_DIR:-}
 DEPLOY_BRANCH=${DEPLOY_BRANCH:-main}
 DEPLOY_REF=${DEPLOY_REF:-}
 DEPLOY_GIT=${DEPLOY_GIT:-git}
+DEPLOY_SRC_DIR=${DEPLOY_SRC_DIR:-}
+DEPLOY_SRC_REF=${DEPLOY_SRC_REF:-refs/remotes/origin/$DEPLOY_BRANCH}
 SETUP_CMD=${SETUP_CMD:-}
 SETUP_SKIP_REGEX=${SETUP_SKIP_REGEX:-}
 SETUP_PATHS_REGEX=${SETUP_PATHS_REGEX:-}
@@ -247,8 +253,16 @@ if [ -n "$dirty" ]; then
 fi
 
 # 네트워크가 30초 넘게 멈추면 git이 스스로 그만둔다(말없이 멈춰 있지 않게)
-g -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q origin "$DEPLOY_BRANCH" \
-  || fail "git fetch에 실패했어요(네트워크·저장소 권한 확인)"
+if [ -n "$DEPLOY_SRC_DIR" ]; then
+  # 비공개 저장소: 러너가 받아 둔 로컬 폴더에서 가져온다(네트워크·로그인 없음). origin/브랜치 자리에 적어 git status도 맞게 보인다
+  [ -d "$DEPLOY_SRC_DIR" ] || fail "러너가 받은 앱 저장소 폴더가 없어요: $DEPLOY_SRC_DIR (deploy.yml의 checkout 단계 확인)"
+  g fetch -q "$DEPLOY_SRC_DIR" "+$DEPLOY_SRC_REF:refs/remotes/origin/$DEPLOY_BRANCH" \
+    || fail "러너가 받은 폴더에서 가져오지 못했어요($DEPLOY_SRC_DIR 의 $DEPLOY_SRC_REF). checkout이 fetch-depth: 0 인지 확인해 주세요."
+  say "가져온 곳: 러너가 받은 폴더(github.com에 직접 가지 않음)"
+else
+  g -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q origin "$DEPLOY_BRANCH" \
+    || fail "git fetch에 실패했어요(네트워크·저장소 권한 확인)"
+fi
 old=$(g rev-parse HEAD)
 if [ -n "$DEPLOY_REF" ]; then
   new=$(g rev-parse --verify -q "$DEPLOY_REF^{commit}") || fail "받을 커밋을 못 찾았어요: $DEPLOY_REF"
