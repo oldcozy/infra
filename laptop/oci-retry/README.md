@@ -58,6 +58,11 @@ wsl -d Ubuntu --exec sh -c "tail -n 5 ~/.local/state/infra-oci/retry.log"
 
 타이머 상태: `wsl -d Ubuntu --exec systemctl list-timers infra-oci-retry.timer`
 
+잡혔는지 한 번에 보기(마지막 두 줄 + 잡힘·문제 줄만. 사용자가 이 명령 결과를 메인 세션에 붙여 알린다):
+```
+wsl -d Ubuntu --exec sh -c "tail -n 2 ~/.local/state/infra-oci/retry.log; grep -h '만들어짐\|주소:\|문제' ~/.local/state/infra-oci/retry.log | tail -n 3"
+```
+
 ## 바꾸기·멈추기
 - 멈추고 지우기: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/oci-retry/install.sh remove`
 - 서버가 만들어진 뒤에는 타이머가 아무것도 안 한다. 지워도 되고 둬도 된다. 서버를 지우고 다시 잡으려면 `~/.local/state/infra-oci/created`를 지운다.
