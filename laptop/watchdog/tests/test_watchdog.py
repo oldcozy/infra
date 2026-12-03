@@ -1,0 +1,745 @@
+"""watchdog.cmd·host-check.cmd·inside-check.cmd·agents-memory.ps1 시험 (Windows, 실제 노트북 아님).
+
+가짜 wsl(fake-wsl.cmd)·가짜 tasklist(fake-tasklist.cmd)·로컬 HTTP 서버로 돌린다. 실제 WSL·작업 스케줄러는 건드리지 않는다.
+돌리는 법(cmd, 저장소 맨 위에서):   python laptop\\watchdog\\tests\\test_watchdog.py
+하나만:                             python laptop\\watchdog\\tests\\test_watchdog.py WatchdogTest.test_pause_flag
+파이썬 3.9 이상, 따로 깔 것 없음. 5분쯤 걸린다(1회차가 2~3초).
+"""
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+WATCHDOG_DIR = TESTS.parent
+LAPTOP = WATCHDOG_DIR.parent
+REPO = LAPTOP.parent
+
+
+class Health(http.server.BaseHTTPRequestHandler):
+    """길(path)마다 정해 둔 상태코드·본문을 돌려준다. 정해 두지 않은 길은 200."""
+
+    def do_GET(self):
+        status, body = self.server.answers.get(self.path, (200, "ok"))
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+class Box:
+    """시험 한 번에 쓰는 임시 폴더·HTTP 서버·환경변수."""
+
+    def __init__(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="infra-wd-"))
+        self.state = self.tmp / "state"
+        self.metrics = self.tmp / "metrics"
+        self.fake = self.tmp / "fake"
+        self.fake.mkdir()
+        self.deploy_flag = self.tmp / "deploying"
+        self.pause_flag = self.tmp / "watchdog.pause"
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
+        self.server.answers = {}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.base = base
+        self.env = dict(os.environ)
+        self.env.update(
+            STATE_DIR=str(self.state),
+            METRICS_DIR=str(self.metrics),
+            FAKE_DIR=str(self.fake),
+            DEPLOY_FLAG=str(self.deploy_flag),
+            PAUSE_FLAG=str(self.pause_flag),
+            WSL_EXE=str(TESTS / "fake-wsl.cmd"),
+            TASKLIST_EXE=str(TESTS / "fake-tasklist.cmd"),
+            RUDA_HEALTH=base + "/ruda",
+            RUDA_HEALTH_WSL="http://in/ruda",
+            RUDA_DIR="/fake/ruda",
+            SSEOBOM_HEALTH=base + "/sseobom-main",
+            SSEOBOM_HEALTH_ALT=base + "/sseobom-alt",
+            SSEOBOM_HEALTH_WSL="http://in/sseobom",
+            SSEOBOM_DIR="/fake/sseobom",
+            WSL_PING_SEC="3",
+            WSL_START_SEC="3",
+            WSL_SHUTDOWN_WAIT_SEC="0",
+            WSL_STATE_SEC="5",
+            DISK_DRIVES="C",
+            DISK_MIN_GB_C="0",
+            RUDA_AGENT_PIDFILE=str(self.fake / "ruda-agent.pid"),
+            SSEOBOM_AGENT_PIDFILE=str(self.fake / "sseobom-agent.pid"),
+            ASIDE_EXE=str(self.fake / "aside-start.cmd"),
+        )
+        for name in ("RUDA_AGENT_STATUS", "SSEOBOM_AGENT_STATUS", "ASIDE_AUTOSTART"):
+            self.env.pop(name, None)
+        # 기본: WSL 켜져 있음, Aside 켜져 있음
+        self.touch("running")
+        self.tasks(['"Aside.exe","10","Console","1","100 K"', '"aside-daemon.exe","11","Console","1","100 K"'])
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- 조작 ----
+    def touch(self, name, text=""):
+        (self.fake / name).write_text(text, encoding="ascii", newline="")
+
+    def remove(self, name):
+        (self.fake / name).unlink(missing_ok=True)
+
+    def tasks(self, lines):
+        (self.fake / "tasklist.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
+
+    def answer(self, path, status, body="ok"):
+        self.server.answers[path] = (status, body)
+
+    def flag(self, minutes):
+        """배포 표시 파일을 만들고 시각을 '기준 + minutes분'으로 둔다(cmd는 분까지만 본다)."""
+        self.deploy_flag.write_text("app=test\n", encoding="ascii")
+        stamp = 1_700_000_000 + minutes * 60
+        os.utime(self.deploy_flag, (stamp, stamp))
+
+    def run(self, script="watchdog.cmd", times=1):
+        path = WATCHDOG_DIR / script if script != "inside-check.cmd" else LAPTOP / script
+        for _ in range(times):
+            # 작업 스케줄러처럼 매번 새 콘솔(숨김)에서 돌린다. 새 콘솔은 Windows 기본 코드페이지(한국어면 949)로 시작하므로
+            # 스크립트가 스스로 65001로 바꿔야 한다. 이미 65001인 콘솔에서는 안 보이는 문제가 여기서 드러난다
+            hide = subprocess.STARTUPINFO()
+            hide.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            hide.wShowWindow = 0
+            done = subprocess.run(["cmd.exe", "/c", str(path)], env=self.env, timeout=180, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hide)
+            out = done.stdout.decode("utf-8", "replace").strip()
+            if out:  # 스크립트는 화면에 아무 말도 하지 않아야 한다(문법 오류가 여기 걸린다)
+                raise AssertionError(f"{script}가 화면에 말을 함:\n{out}")
+
+    # ---- 읽기 ----
+    def log(self):
+        f = self.state / "watchdog.log"
+        if not f.exists():
+            return ""
+        return f.read_bytes().decode("utf-8")  # 깨진 글자가 있으면 여기서 실패한다
+
+    def prom(self, name="watchdog.prom"):
+        """'지표{라벨}' → 값(글자 그대로). 형식이 틀린 줄이 있으면 실패."""
+        out = {}
+        for line in (self.metrics / name).read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                continue
+            m = re.fullmatch(r'([a-z_]+(?:\{[^}]*\})?) (-?[0-9.]+)', line)
+            if not m:
+                raise AssertionError(f"{name}: 형식이 틀린 줄: {line!r}")
+            if m.group(1) in out:
+                raise AssertionError(f"{name}: 같은 지표가 두 번: {line!r}")
+            out[m.group(1)] = m.group(2)
+        return out
+
+    def calls(self, word=None):
+        f = self.fake / "calls.log"
+        if not f.exists():
+            return []
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        return [l for l in lines if word is None or word in l]
+
+    def num(self, name):
+        return int((self.state / name).read_text().strip())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.b = Box()
+        self.addCleanup(self.b.close)
+
+    def count(self, text):
+        return self.b.log().count(text)
+
+
+class WatchdogTest(Base):
+    # ---------- 기존 경우 ----------
+    def test_all_fine(self):
+        b = self.b
+        b.run(times=2)
+        self.assertEqual(b.log(), "")
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_wsl_ok"], "1")
+        self.assertEqual(p["laptop_watchdog_wsl_state"], "1")
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        self.assertEqual(p["laptop_watchdog_paused"], "0")
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("docker"), [])
+
+    def test_relay_tangle_waits_for_busy_then_restarts_wsl(self):
+        """루다가 Windows에서만 응답 없음(WSL 안 200) 3분 → 중계 꼬임 → 진행 중 작업 기다림 → 0개 되면 WSL 다시 켬"""
+        b = self.b
+        b.answer("/ruda", 503)
+        b.touch("busy", "1 0")
+        b.run(times=2)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("busy-count.sh"), [])
+        b.run()
+        self.assertEqual(self.count("Windows 중계 꼬임으로 봄"), 1)
+        self.assertEqual(self.count("끝나길 기다림"), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_waiting_busy"], "1")
+        b.run()
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("docker"), [])
+        b.touch("busy", "0 0")
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertIn("WSL 다시 켬: ruda Windows 쪽 중계 꼬임 5분", b.log())
+        self.assertIn("WSL 다시 켜짐", b.log())
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_wsl_restarts_total"], "1")
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        self.assertEqual(p['laptop_watchdog_health_fails_total{app="ruda"}'], "5")
+
+    def test_busy_wait_gives_up_after_max(self):
+        b = self.b
+        b.env["BUSY_MAX_WAIT"] = "2"
+        b.answer("/ruda", 503)
+        b.touch("busy", "0 2")
+        b.run(times=5)  # 3분에 꼬임 → 3·4회차 기다림 → 5회차에 다시 켬
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertIn("진행 중 작업 2개를 2분 기다렸지만 안 끝남", b.log())
+
+    def test_app_down_restarts_container_then_wsl_at_12(self):
+        """써봄이 두 주소 모두 실패 + WSL 안에서도 실패 → 3분에 컨테이너만, 12분에 WSL"""
+        b = self.b
+        b.answer("/sseobom-main", 503)
+        b.answer("/sseobom-alt", 503)
+        b.touch("in_sseobom", "000")
+        b.run(times=3)
+        self.assertEqual(self.count("컨테이너 다시 띄움"), 1)
+        docker = b.calls("docker compose")
+        self.assertEqual(len(docker), 2)
+        self.assertTrue(all("/fake/sseobom" in c for c in docker))
+        self.assertIn("up -d", docker[0])
+        self.assertIn("restart backend", docker[1])
+        self.assertEqual(b.prom()['laptop_watchdog_container_restarts_total{app="sseobom"}'], "1")
+        b.run(times=8)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(len(b.calls("docker compose")), 2)
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertIn("sseobom 12분 넘게 응답 없음", b.log())
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+
+    def test_deploy_flag_pauses_and_long_deploy_keeps_pausing(self):
+        b = self.b
+        b.answer("/ruda", 503)
+        for minute in range(13):  # 기준(10분)보다 길어도 시각이 새로 고쳐지면 계속 쉼
+            b.flag(minute)
+            b.run()
+            self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "1")
+        self.assertEqual(self.count("배포 중 표시 있음"), 1)
+        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("/bin/true"), [])
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        b.deploy_flag.unlink()
+        b.run()
+        self.assertIn("배포 끝(표시 없어짐)", b.log())
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "1")
+
+    def test_stale_deploy_flag_is_ignored_after_max(self):
+        b = self.b
+        b.env["DEPLOY_MAX_PAUSE"] = "3"
+        b.answer("/ruda", 503)
+        b.flag(0)
+        b.run(times=3)  # 처음 본 회차 + 그대로 2번
+        self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "1")
+        b.run()  # 그대로 3번째 → 무시
+        self.assertEqual(self.count("3분 넘게 새로 고쳐지지 않음"), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "0")
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "1")
+        b.run()
+        self.assertEqual(self.count("3분 넘게 새로 고쳐지지 않음"), 1)
+        b.flag(9)  # 다시 새로 고쳐지면(새 배포) 다시 쉼
+        b.run()
+        self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "1")
+
+    def test_default_deploy_max_pause_is_10(self):
+        text = (LAPTOP / "config.cmd").read_text(encoding="utf-8")
+        self.assertIn('set "DEPLOY_MAX_PAUSE=10"', text)
+
+    def test_sseobom_one_of_two_urls_is_enough(self):
+        b = self.b
+        b.answer("/sseobom-main", 503)
+        b.run(times=4)
+        self.assertEqual(self.count("둘째 주소"), 1)  # 바뀔 때만 한 줄
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="sseobom"}'], "0")
+        b.answer("/sseobom-main", 200)
+        b.answer("/sseobom-alt", 503)
+        b.run(times=4)
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="sseobom"}'], "0")
+        self.assertEqual(b.calls("--exec curl"), [])
+        self.assertEqual(b.calls("docker"), [])
+        self.assertEqual(b.calls("--shutdown"), [])
+
+    def test_sseobom_both_urls_down_but_fine_inside_is_relay_tangle(self):
+        b = self.b
+        b.answer("/sseobom-main", 503)
+        b.answer("/sseobom-alt", 503)
+        b.run(times=3)
+        self.assertIn("sseobom 3분 응답 없음, WSL 안에서는 응답함", b.log())
+        self.assertTrue(any("in/sseobom" in c for c in b.calls("--exec curl")))
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+
+    def test_wsl_hang_restarts_once_then_watches_during_cooldown(self):
+        b = self.b
+        b.touch("hang_once")
+        b.run()
+        self.assertIn("WSL 다시 켬: WSL 응답 없음(3초 안에 응답 없음)", b.log())
+        self.assertIn("WSL 다시 켜짐", b.log())
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        b.touch("hang_once")
+        b.run()
+        self.assertIn("다시 켠 지 얼마 안 돼서 지켜봄", b.log())
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_wsl_ok"], "0")
+
+    # ---------- 새 경우 ----------
+    def test_wsl_stopped_with_deploy_flag_is_revived(self):
+        """12-02: 배포가 WSL과 함께 죽어 표시만 남음 → 표시가 있어도 살린다(끄기 없이 켜기만)"""
+        b = self.b
+        b.remove("running")
+        b.flag(0)
+        b.run()
+        self.assertIn("배포 중 표시가 있지만 WSL이 꺼져 있음", b.log())
+        self.assertIn("WSL이 꺼져 있었음 → 켬", b.log())
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(len(b.calls("/bin/true")), 1)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_deploy_paused"], "0")
+        self.assertEqual(p["laptop_watchdog_wsl_starts_total"], "1")
+        self.assertEqual(p["laptop_watchdog_wsl_state"], "0")
+        b.answer("/ruda", 503)  # 남은 표시는 계속 무시하고 감시한다
+        b.run()
+        self.assertEqual(b.prom()["laptop_watchdog_deploy_paused"], "0")
+        self.assertEqual(b.prom()['laptop_watchdog_fail_streak{app="ruda"}'], "1")
+        self.assertEqual(self.count("배포 중 표시가 있지만"), 1)
+
+    def test_deploy_flag_with_unknown_wsl_state_still_pauses(self):
+        """켜져 있는지 못 물어보면(모름) 예전처럼 쉰다. 살아 있는 배포를 건드리지 않는 쪽"""
+        b = self.b
+        b.touch("list_broken")
+        b.remove("running")
+        b.flag(0)
+        b.run(times=2)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_wsl_state"], "-1")
+        self.assertEqual(p["laptop_watchdog_deploy_paused"], "1")
+        self.assertEqual(b.calls("/bin/true"), [])
+
+    def test_wsl_cannot_start_backs_off_and_never_shuts_down(self):
+        """12-02: C가 가득 차 E_FAIL로 못 켜짐 → 같은 시도를 되풀이하지 않고 간격을 늘린다"""
+        b = self.b
+        b.env["WSL_RETRY_WAITS"] = "1 2 3"
+        b.remove("running")
+        b.touch("start_mode", "fail")
+        tries = []
+        for _ in range(10):
+            b.run()
+            tries.append(len(b.calls("/bin/true")))
+        # 시도한 회차: 1, 3(1분 쉼), 6(2분 쉼), 10(3분 쉼)
+        self.assertEqual(tries, [1, 1, 2, 2, 2, 3, 3, 3, 3, 4])
+        self.assertEqual(b.calls("--shutdown"), [])
+        log = b.log()
+        self.assertEqual(log.count("꺼져 있는 WSL 켜기 실패"), 4)
+        self.assertIn("끝 코드 -1: Error code: Wsl/Service/CreateInstance/E_FAIL", log)
+        self.assertIn("(4번째", log)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_wsl_up_fail_streak"], "4")
+        self.assertEqual(p["laptop_watchdog_wsl_ok"], "0")
+        # 쉬는 동안 누가 WSL을 켜면(디스크를 비우고 직접 켬) 바로 평소대로 본다
+        b.touch("start_mode", "ok")
+        b.touch("running")
+        b.run()
+        self.assertIn("WSL 응답함(켜기 실패 4번 뒤)", b.log())
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_wsl_up_fail_streak"], "0")
+        self.assertEqual(p["laptop_watchdog_wsl_ok"], "1")
+
+    def test_wsl_start_succeeds_after_failures(self):
+        b = self.b
+        b.remove("running")
+        b.touch("start_mode", "fail")
+        b.run()
+        b.touch("start_mode", "ok")
+        b.run()  # 1분 쉼
+        self.assertEqual(len(b.calls("/bin/true")), 1)
+        b.run()
+        self.assertIn("WSL이 꺼져 있었음 → 켬", b.log())
+        self.assertEqual(b.prom()["laptop_watchdog_wsl_up_fail_streak"], "0")
+
+    def test_restart_that_does_not_come_back_backs_off(self):
+        """굳어서 껐는데 다시 안 켜짐 → 5분마다 끄기를 되풀이하지 않는다"""
+        b = self.b
+        b.env["WSL_RETRY_WAITS"] = "8"
+        b.touch("start_mode", "hang")
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertIn("다시 켠 WSL이 응답 없음(1번째", b.log())
+        b.touch("start_mode", "fail")  # 꺼진 채로 못 켜짐
+        b.run(times=7)
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertEqual(len(b.calls("/bin/true")), 2)  # 굳음 확인 + 다시 켜기, 그 뒤 7분은 시도 없음
+
+    def test_pause_flag(self):
+        b = self.b
+        b.remove("running")
+        b.answer("/ruda", 503)
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run(times=3)
+        self.assertEqual(b.calls(), [])  # wsl을 한 번도 부르지 않음(켜지도 끄지도 묻지도 않음)
+        self.assertEqual(self.count("멈춤 표시 있음"), 1)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_paused"], "1")
+        self.assertEqual(p["laptop_watchdog_wsl_ok"], "-1")
+        self.assertEqual(p['laptop_watchdog_fail_streak{app="ruda"}'], "0")
+        self.assertEqual(b.prom("host.prom")['laptop_disk_measured{volume="C:"}'], "1")  # 재는 것은 계속
+        b.pause_flag.unlink()
+        b.run()
+        self.assertIn("멈춤 표시 없어짐(3분 멈춤)", b.log())
+        self.assertIn("WSL이 꺼져 있었음 → 켬", b.log())
+        self.assertEqual(b.prom()["laptop_watchdog_paused"], "0")
+
+    def test_pause_flag_reminds_every_hour(self):
+        b = self.b
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run()
+        (b.state / "pause_min").write_text("59\n")
+        b.run()
+        self.assertIn("멈춤 표시가 60분째 있음", b.log())
+
+    def test_first_failure_logs_curl_code_time_and_inside_answer(self):
+        """1분짜리 깜빡임의 원인을 가릴 자료: curl 오류 코드·걸린 시간·같은 때 WSL 안 응답"""
+        b = self.b
+        b.env["RUDA_HEALTH"] = "http://127.0.0.1:9/ruda"  # 닫힌 포트 → 연결 거부(curl 7)
+        b.run()
+        line = [l for l in b.log().splitlines() if "ruda 응답 없음" in l][0]
+        self.assertRegex(line, r"코드 000·curl 오류 7·[0-9.]+초 / 같은 때 WSL 안 코드 200\) - 지켜봄")
+        b.env["RUDA_HEALTH"] = b.base + "/ruda"
+        b.run()
+        self.assertIn("ruda 응답 돌아옴(1분 만에)", b.log())
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.prom()['laptop_watchdog_health_fails_total{app="ruda"}'], "1")
+
+    def test_log_is_valid_utf8_with_special_characters(self):
+        b = self.b
+        b.answer("/ruda", 503)
+        b.env["RUDA_HEALTH"] = b.base + "/ruda?a=1&b=2"  # & 가 있어도 로그가 깨지지 않게
+        b.answer("/ruda?a=1&b=2", 503)
+        b.run(times=3)
+        raw = (b.state / "watchdog.log").read_bytes()
+        raw.decode("utf-8")
+        self.assertNotIn(b"\xef\xbf\xbd", raw)
+        self.assertIn("a=1&b=2", b.log())
+        for line in b.log().splitlines():
+            self.assertRegex(line, r"^\S+ \d\d:\d\d:\d\d \S")
+
+
+class HostCheckTest(Base):
+    def host(self):
+        return self.b.prom("host.prom")
+
+    def test_disk_measured_by_dir(self):
+        b = self.b
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_disk_measured{volume="C:"}'], "1")
+        self.assertEqual(h['laptop_disk_method{volume="C:"}'], "1")
+        self.assertEqual(h['laptop_disk_low{volume="C:"}'], "0")
+        free = int(h['laptop_disk_free_bytes{volume="C:"}'])
+        real = shutil.disk_usage("C:\\").free
+        self.assertLess(abs(free - real), 2 * 1024 ** 3)  # 이 PC의 실제 C 여유와 2GB 안쪽으로 같음
+        self.assertEqual(b.calls("--exec df"), [])
+        self.assertEqual(b.log(), "")
+
+    def test_disk_low_logs_once_an_hour(self):
+        b = self.b
+        b.env["DISK_MIN_GB_C"] = "100000"
+        b.run(times=3)
+        self.assertEqual(self.count("디스크 여유 부족: C:"), 1)
+        self.assertRegex(b.log(), r"남은 공간 \d+\.\dGB\(기준 100000GB 아래\)")
+        h = self.host()
+        self.assertEqual(h['laptop_disk_low{volume="C:"}'], "1")
+        self.assertEqual(h['laptop_disk_min_free_gib{volume="C:"}'], "100000")
+        self.assertEqual(b.num("disk_warn_C"), 58)  # 60회(1시간)에서 줄어드는 중
+        (b.state / "disk_warn_C").write_text("1\n")
+        b.run()
+        self.assertEqual(self.count("디스크 여유 부족: C:"), 2)
+        b.env["DISK_MIN_GB_C"] = "0"
+        b.run()
+        self.assertEqual(self.count("디스크 여유 돌아옴: C:"), 1)
+        self.assertEqual(self.host()['laptop_disk_low{volume="C:"}'], "0")
+
+    def missing_drive(self):
+        for letter in "QRTUVWXYZ":
+            if not os.path.exists(letter + ":\\"):
+                return letter
+        self.skipTest("빈 드라이브 글자가 없음")
+
+    def test_disk_falls_back_to_df_inside_wsl(self):
+        b = self.b
+        d = self.missing_drive()
+        b.env["DISK_DRIVES"] = "C " + d
+        b.env["DISK_MIN_GB_" + d] = "30"
+        b.touch("df_free", "20000000000")  # 20GB쯤 → 기준 30GB 아래
+        b.run()
+        h = self.host()
+        self.assertEqual(h[f'laptop_disk_method{{volume="{d}:"}}'], "2")
+        self.assertEqual(h[f'laptop_disk_free_bytes{{volume="{d}:"}}'], "20000000000")
+        self.assertEqual(h[f'laptop_disk_low{{volume="{d}:"}}'], "1")
+        self.assertTrue(any(f"/mnt/{d.lower()}" in c for c in b.calls("--exec df")))
+        self.assertIn(f"디스크 여유 부족: {d}: 남은 공간 18.6GB(기준 30GB 아래)", b.log())
+        self.assertEqual(h['laptop_disk_method{volume="C:"}'], "1")
+
+    def test_disk_not_measured_is_visible(self):
+        b = self.b
+        d = self.missing_drive()
+        b.env["DISK_DRIVES"] = d
+        b.run(times=2)  # df_free 파일 없음 → 가짜 df 실패
+        h = self.host()
+        self.assertEqual(h[f'laptop_disk_measured{{volume="{d}:"}}'], "0")
+        self.assertEqual(h[f'laptop_disk_low{{volume="{d}:"}}'], "-1")
+        self.assertNotIn(f'laptop_disk_free_bytes{{volume="{d}:"}}', h)
+        self.assertEqual(self.count("디스크 남은 공간을 못 잼"), 1)
+
+    def test_disk_does_not_start_wsl_to_measure(self):
+        b = self.b
+        d = self.missing_drive()
+        b.env["DISK_DRIVES"] = d
+        b.touch("df_free", "1")
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run()
+        self.assertEqual(b.calls(), [])
+
+    def test_agent_pid_alive_dead_and_missing(self):
+        b = self.b
+        b.tasks(['"python.exe","111","Console","1","10 K"', '"cmd.exe","333","Console","1","10 K"',
+                 '"Aside.exe","10","Console","1","10 K"'])
+        b.touch("ruda-agent.pid", "111")
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_agent_pidfile_present{app="ruda"}'], "1")
+        self.assertEqual(h['laptop_agent_pid_alive{app="ruda"}'], "1")
+        self.assertEqual(h['laptop_agent_pidfile_present{app="sseobom"}'], "0")
+        self.assertEqual(h['laptop_agent_pid_alive{app="sseobom"}'], "0")
+        self.assertNotIn('laptop_agent_connected{app="ruda"}', h)
+        b.touch("sseobom-agent.pid", "222")  # 그 번호의 프로세스가 없음
+        b.touch("ruda-agent.pid", "333")  # 번호는 살아 있지만 python이 아님(번호가 다른 프로그램에 다시 쓰임)
+        b.run(times=2)
+        self.assertEqual(b.log(), "")  # 배포가 바꿔 켜는 잠깐은 적지 않음
+        b.run(times=2)
+        h = self.host()
+        self.assertEqual(h['laptop_agent_pid_alive{app="ruda"}'], "0")
+        self.assertEqual(h['laptop_agent_pid_alive{app="sseobom"}'], "0")
+        self.assertEqual(self.count("sseobom 연결기 PID 222이 살아 있지 않음"), 1)
+        self.assertEqual(self.count("ruda 연결기 PID 333이 살아 있지 않음"), 1)
+        b.tasks(['"python.exe","222","Console","1","10 K"'])
+        b.run()
+        self.assertIn("sseobom 연결기 PID 다시 살아 있음(PID 222, 4분 만에)", b.log())
+        self.assertEqual(self.host()['laptop_agent_pid_alive{app="sseobom"}'], "1")
+        self.assertEqual(b.calls("--shutdown"), [])  # 숫자만 낸다
+
+    def test_agent_status_url(self):
+        b = self.b
+        b.answer("/agent-ok", 200, "1 1 12 0\n")
+        b.answer("/agent-bad", 500, "oops")
+        b.env["RUDA_AGENT_STATUS"] = b.base + "/agent-ok"
+        b.env["SSEOBOM_AGENT_STATUS"] = b.base + "/agent-bad"
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
+        self.assertEqual(h['laptop_agent_last_seen_seconds{app="ruda"}'], "12")
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "-1")
+        self.assertNotIn('laptop_agent_last_seen_seconds{app="sseobom"}', h)
+
+    def test_aside_counts_and_no_autostart_by_default(self):
+        b = self.b
+        b.tasks(['"Aside.exe","10","Console","1","1 K"', '"Aside.exe","12","Console","1","1 K"',
+                 '"Aside.exe","13","Console","1","1 K"', '"aside.exe","14","Console","1","1 K"',
+                 '"aside-daemon.exe","11","Console","1","1 K"'])
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_aside_processes{image="Aside.exe"}'], "3")  # 명령줄 도구 aside.exe는 안 셈
+        self.assertEqual(h['laptop_aside_processes{image="aside-daemon.exe"}'], "1")
+        self.assertEqual(h["laptop_aside_autostart_enabled"], "0")
+        b.tasks(['"aside.exe","14","Console","1","1 K"'])
+        b.env["ASIDE_START_AFTER"] = "2"
+        b.touch("aside-start.cmd", '@echo x> "%FAKE_DIR%\\aside_started"\r\n')
+        b.run(times=4)
+        h = self.host()
+        self.assertEqual(h['laptop_aside_processes{image="Aside.exe"}'], "0")
+        self.assertEqual(h['laptop_aside_processes{image="aside-daemon.exe"}'], "0")
+        self.assertEqual(h["laptop_aside_starts_total"], "0")
+        self.assertEqual(self.count("Aside가 꺼져 있음(Aside.exe 0개, 2분째)"), 1)
+        self.assertNotIn("→ 켬", b.log())
+        self.assertFalse((b.fake / "aside_started").exists())
+        self.assertEqual(b.calls("busy-count.sh"), [])
+        b.tasks(['"Aside.exe","20","Console","1","1 K"'])
+        b.run()
+        self.assertIn("Aside 다시 켜져 있음(Aside.exe 1개, 4분 만에)", b.log())
+
+    def wait_started(self):
+        for _ in range(50):
+            if (self.b.fake / "aside_started").exists():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_aside_autostart_when_enabled(self):
+        b = self.b
+        b.env.update(ASIDE_AUTOSTART="1", ASIDE_START_AFTER="2", ASIDE_RETRY_WAIT="3", ASIDE_MAX_TRIES="2")
+        b.touch("aside-start.cmd", '@echo x> "%FAKE_DIR%\\aside_started"\r\n@exit\r\n')
+        b.tasks(['"python.exe","1","Console","1","1 K"'])
+        b.touch("busy", "1 0")
+        b.run(times=3)  # 2분 넘게 꺼져 있지만 진행 중 작업이 있어 안 켬
+        self.assertFalse(self.wait_started())
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "0")
+        b.touch("busy", "0 0")
+        b.flag(0)
+        b.run()  # 배포 표시가 있으면 안 켬
+        b.deploy_flag.unlink()
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run()  # 멈춤 표시가 있으면 안 켬
+        b.pause_flag.unlink()
+        self.assertFalse((b.fake / "aside_started").exists())
+        b.run()
+        self.assertTrue(self.wait_started())
+        self.assertEqual(self.count("→ 켬(1번째"), 1)
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "1")
+        self.assertEqual(self.host()["laptop_aside_autostart_enabled"], "1")
+        b.run(times=2)  # 켠 뒤 3분은 다시 안 켬
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "1")
+        b.run(times=2)
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "2")
+        self.assertIn("Aside를 2번 켰음", b.log())
+        b.run(times=5)  # 정한 횟수를 넘으면 더 켜지 않음
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "2")
+
+    def test_aside_autostart_skipped_when_exe_missing(self):
+        b = self.b
+        b.env.update(ASIDE_AUTOSTART="1", ASIDE_START_AFTER="1")
+        b.tasks(['"python.exe","1","Console","1","1 K"'])
+        b.run(times=2)  # aside-start.cmd를 만들지 않음
+        self.assertEqual(self.count("실행 파일이 없음"), 1)
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "0")
+
+    def test_aside_unknown_when_tasklist_fails(self):
+        b = self.b
+        b.env.update(ASIDE_AUTOSTART="1", ASIDE_START_AFTER="1")
+        b.touch("aside-start.cmd", '@echo x> "%FAKE_DIR%\\aside_started"\r\n@exit\r\n')
+        b.touch("tasklist_broken")
+        b.run(times=3)
+        self.assertEqual(self.host()['laptop_aside_processes{image="Aside.exe"}'], "-1")
+        self.assertFalse((b.fake / "aside_started").exists())  # 못 읽은 것을 꺼진 것으로 치지 않음
+        self.assertEqual(b.log(), "")
+
+    def test_host_check_alone_only_measures(self):
+        b = self.b
+        b.env.update(ASIDE_AUTOSTART="1", ASIDE_START_AFTER="1")
+        b.tasks(['"python.exe","1","Console","1","1 K"'])
+        b.run("host-check.cmd", times=2)
+        self.assertEqual(b.calls(), [])
+        self.assertEqual(self.host()['laptop_disk_measured{volume="C:"}'], "1")
+        self.assertEqual(self.host()["laptop_aside_starts_total"], "0")
+
+
+class InsideCheckTest(Base):
+    def test_paths_have_curl_exit_and_duration(self):
+        b = self.b
+        b.answer("/sseobom-alt", 503)
+        b.env["RUDA_HEALTH"] = "http://127.0.0.1:9/ruda"
+        b.run("inside-check.cmd")
+        p = b.prom("inside.prom")
+        self.assertEqual(p['laptop_inside_up{app="ruda",port="8100"}'], "0")
+        self.assertEqual(p['laptop_inside_up{app="sseobom",port="8000"}'], "1")
+        self.assertEqual(p['laptop_inside_path_curl_exit{app="ruda",path="main",target="127.0.0.1:9"}'], "7")
+        port = b.server.server_address[1]
+        self.assertEqual(p[f'laptop_inside_path_curl_exit{{app="sseobom",path="alt",target="127.0.0.1:{port}"}}'], "0")
+        self.assertEqual(p[f'laptop_inside_path_http_status{{app="sseobom",path="alt",target="127.0.0.1:{port}"}}'], "503")
+        self.assertIn(f'laptop_inside_path_duration_seconds{{app="sseobom",path="main",target="127.0.0.1:{port}"}}', p)
+
+
+class AgentsMemoryTest(Base):
+    def test_counts_overlapping_connectors_and_respects_pause(self):
+        """명령줄에 scripts\\agent.py serve가 있는 python 둘을 띄워 '겹침'을 만든다(연결기를 실제로 돌리지는 않음)."""
+        b = self.b
+        b.state.mkdir()
+        code = "import time; time.sleep(120)"
+        procs = [subprocess.Popen([sys.executable, "-c", code, r"scripts\agent.py", "serve"]) for _ in range(2)]
+        self.addCleanup(lambda: [p.kill() for p in procs])
+        b.pause_flag.write_text("x", encoding="ascii")
+        cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+               str(WATCHDOG_DIR / "agents-memory.ps1"), "-StateDir", str(b.state), "-MetricsDir", str(b.metrics),
+               "-DeployFlag", str(b.deploy_flag), "-PauseFlag", str(b.pause_flag), "-NoStart"]
+        for _ in range(2):
+            done = subprocess.run(cmd, timeout=180, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(done.returncode, 0, done.stdout.decode("utf-8", "replace"))
+        p = b.prom("agents.prom")
+        self.assertGreaterEqual(int(p['laptop_agent_processes{app="ruda"}']), 2)
+        self.assertIn('laptop_agent_processes{app="sseobom"}', p)
+        self.assertEqual(b.log().count("ruda 연결기 겹침: python"), 1)  # 1시간에 한 번
+        self.assertRegex(b.log(), r"ruda 연결기 겹침: python \d+개\(PID [0-9, ]+\) - 지금은 기록만 함")
+
+
+class StaticTest(unittest.TestCase):
+    def test_line_endings(self):
+        for path in LAPTOP.rglob("*"):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            data = path.read_bytes()
+            if path.suffix in (".cmd", ".ps1"):
+                self.assertNotRegex(data, rb"(?<!\r)\n", f"{path}: CRLF여야 함")
+                self.assertNotRegex(data, rb"\r(?!\n)", f"{path}: 홀로 있는 CR")
+            elif path.suffix in (".sh", ".py", ".md", ".yml", ".json"):
+                self.assertNotIn(b"\r", data, f"{path}: LF여야 함")
+
+    def test_entry_scripts_restart_themselves_in_utf8(self):
+        """949에서 시작한 cmd는 중간에 chcp 65001을 해도 한글 줄을 잘못 끊어 읽는다 →
+        진입 스크립트는 65001로 바꾼 뒤 자기 자신을 새 cmd로 다시 부르고, 그 위에는 한글을 두지 않는다"""
+        for path in LAPTOP.rglob("*.cmd"):
+            if "tests" in path.parts:
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()
+            marks = [i for i, l in enumerate(lines) if 'cmd.exe /d /c ""%~f0" --utf8"' in l]
+            if not marks:  # config.cmd·wsl-bg.cmd: 다시 불린 스크립트가 부르는 파일(혼자 돌리지 않는다)
+                self.assertIn(path.name, ("config.cmd", "wsl-bg.cmd"), f"{path}: 자기 자신을 다시 부르는 줄이 없음")
+                continue
+            head = lines[:marks[0] + 1]
+            self.assertTrue(any(l.strip() == "chcp 65001 >nul" for l in head), f"{path}: 다시 부르기 전에 chcp 65001이 없음")
+            for line in lines[:marks[0] + 4]:
+                if line.startswith("rem "):
+                    break
+                self.assertTrue(line.isascii(), f"{path}: 다시 부르는 줄 위에 한글이 있음: {line}")
+
+    def test_dashboard_json_and_metric_names(self):
+        dash = json.loads((REPO / "monitor/grafana/dashboards/laptop.json").read_text(encoding="utf-8"))
+        ids = [p["id"] for p in dash["panels"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        exprs = " ".join(t.get("expr", "") for p in dash["panels"] for t in p.get("targets", []))
+        scripts = "".join((LAPTOP / f).read_text(encoding="utf-8-sig") for f in (
+            "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1"))
+        for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
+            self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
+        for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_agent_pid_alive",
+                     "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused"):
+            self.assertIn(name, exprs, f"대시보드에 {name} 패널이 없음")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
