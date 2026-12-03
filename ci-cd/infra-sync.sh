@@ -41,8 +41,10 @@
 #   QUIET_FILES          감시 스크립트가 **한 회차 끝에** 새로 쓰는 파일들(빈칸으로 나눔). 기본
 #                        /mnt/c/ProgramData/infra-metrics/inside.prom /mnt/c/ProgramData/infra-metrics/watchdog.prom
 #                        있는 파일이 모두 "방금(QUIET_FRESH_SEC 안) 쓰였을 때" 받는다 = 이번 회차가 막 끝났고 다음 회차까지
-#                        30초쯤 남은 때. 없는 파일은 건너뛴다(전부 없으면 기다리지 않음). 빈 값이면 기다리지 않음
-#   QUIET_FRESH_SEC      기본 30
+#                        시간이 남은 때. 없는 파일은 건너뛴다(전부 없으면 기다리지 않음). 빈 값이면 기다리지 않음
+#   QUIET_FRESH_SEC      기본 20
+#   QUIET_SETTLE_SEC     그 순간을 본 뒤 받기 전에 더 쉬는 초. 기본 10. watchdog.cmd는 watchdog.prom을 쓴 **뒤에**
+#                        host-check.cmd를 부르므로(몇 초) 그것까지 끝나게 둔다. 20+10초라 다음 회차까지 30초쯤 남는다
 #   QUIET_WAIT_MAX_SEC   그 순간을 기다릴 최대 초. 기본 150. 넘으면 경고하고 그대로 받는다
 #                        (감시 작업이 꺼져 있으면 파일이 안 바뀐다. 그때는 겹칠 일도 없다)
 #   QUIET_POLL_SEC       기본 2
@@ -75,7 +77,8 @@ DISK_MIN_FREE_GB=${DISK_MIN_FREE_GB-/mnt/c:2 /mnt/d:2}
 [ -n "${LIVE_PATHS_REGEX+x}" ] || LIVE_PATHS_REGEX='^laptop/.*\.(cmd|bat)$'
 PAUSE_FLAG=${PAUSE_FLAG:-}
 QUIET_FILES=${QUIET_FILES-/mnt/c/ProgramData/infra-metrics/inside.prom /mnt/c/ProgramData/infra-metrics/watchdog.prom}
-QUIET_FRESH_SEC=${QUIET_FRESH_SEC:-30}
+QUIET_FRESH_SEC=${QUIET_FRESH_SEC:-20}
+QUIET_SETTLE_SEC=${QUIET_SETTLE_SEC:-10}
 QUIET_WAIT_MAX_SEC=${QUIET_WAIT_MAX_SEC:-150}
 QUIET_POLL_SEC=${QUIET_POLL_SEC:-2}
 LOCK_FILE=${LOCK_FILE:-/tmp/oldcozy-infra-sync.lock}
@@ -102,7 +105,7 @@ for spec in $DISK_MIN_FREE_GB; do
   esac
 done
 v=""
-for k in QUIET_FRESH_SEC QUIET_WAIT_MAX_SEC QUIET_POLL_SEC; do
+for k in QUIET_FRESH_SEC QUIET_SETTLE_SEC QUIET_WAIT_MAX_SEC QUIET_POLL_SEC; do
   eval "v=\${$k}"
   case "$v" in ''|*[!0-9]*) echo "$k 는 숫자: $v" >&2; exit 2 ;; esac
 done
@@ -321,7 +324,11 @@ wait_quiet() {
       [ "$_age" -le "$QUIET_FRESH_SEC" ] || _stale="$_stale $(basename "$_f")(${_age}초 전)"
     done
     if [ "$_seen" = 0 ]; then say "감시 스크립트가 쓰는 파일이 하나도 없음 → 기다리지 않고 받아요"; return 0; fi
-    if [ -z "$_stale" ]; then say "감시 스크립트 한 회차가 방금 끝남 → 지금 받아요"; return 0; fi
+    if [ -z "$_stale" ]; then
+      say "감시 스크립트 한 회차가 방금 끝남 → ${QUIET_SETTLE_SEC}초 뒤 받아요(뒤따르는 host-check가 끝나게)"
+      sleep "$QUIET_SETTLE_SEC"
+      return 0
+    fi
     if [ "$_now" -ge "$_end" ]; then
       warn "감시 스크립트가 ${QUIET_WAIT_MAX_SEC}초 동안 새 회차를 끝내지 않았어요(${_stale# }). 감시 작업이 꺼져 있는 것으로 보고 그대로 받아요."
       return 0

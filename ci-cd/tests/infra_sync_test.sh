@@ -42,7 +42,7 @@ base_env() {
   export LOCK_FILE="$T/sync.lock"
   export DISK_MIN_FREE_GB="$T:0"
   # 감시 파일·멈춤 표시는 시험 폴더에(이 PC의 C:\ProgramData를 건드리지 않게)
-  export QUIET_FILES="$T/metrics/inside.prom $T/metrics/watchdog.prom" QUIET_FRESH_SEC=30 QUIET_WAIT_MAX_SEC=3 QUIET_POLL_SEC=1
+  export QUIET_FILES="$T/metrics/inside.prom $T/metrics/watchdog.prom" QUIET_FRESH_SEC=30 QUIET_SETTLE_SEC=1 QUIET_WAIT_MAX_SEC=3 QUIET_POLL_SEC=1
   unset ALLOW_ROLLBACK DRY_RUN SYNC_GIT PAUSE_FLAG REINSTALL_PATHS_REGEX LIVE_PATHS_REGEX GITHUB_STEP_SUMMARY
   rm -rf "$T/metrics"
 }
@@ -130,7 +130,7 @@ echo "10. 1분마다 도는 .cmd가 바뀜: 감시 파일이 방금 쓰임 → �
 base_env; c6=$(commit laptop/watchdog/watchdog.cmd 'echo watchdog v2'); src_at "$c6"
 mkdir -p "$T/metrics"; touch "$T/metrics/inside.prom" "$T/metrics/watchdog.prom"
 PAUSE_FLAG="$T/pause/paused" sh "$SYNC" > "$T/out10" 2>&1; rc=$?
-[ $rc -eq 0 ] && [ "$(head_prod)" = "$c6" ] && grep -q '한 회차가 방금 끝남' "$T/out10" && ok "바로 받음" || { bad "rc=$rc"; cat "$T/out10"; }
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c6" ] && grep -q '한 회차가 방금 끝남 → 1초 뒤' "$T/out10" && ok "회차가 끝난 직후(뒤따르는 스크립트용으로 잠깐 쉰 뒤) 받음" || { bad "rc=$rc"; cat "$T/out10"; }
 grep -q '멈춤 표시 세움' "$T/out10" && grep -q '멈춤 표시 지움' "$T/out10" && [ ! -e "$T/pause/paused" ] && ok "멈춤 표시 세움 → 지움" || { bad "멈춤 표시 이상"; cat "$T/out10"; }
 
 echo "11. .cmd가 바뀜: 감시가 도는 중(파일이 오래됨) → 회차가 끝나길 기다렸다 받음(그동안 멈춤 표시 있음)"

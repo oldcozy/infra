@@ -58,7 +58,7 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [x] `ci-cd/infra-sync.sh`(받기): 러너가 `actions/checkout`(main 끝, 전체 기록)으로 받은 **로컬 폴더에서** 운영 폴더가 fetch → `merge --ff-only`. 비밀값 없음.
   - 더러운 작업 트리·main 아님·노트북에만 있는 커밋·main에 없는 커밋·디스크 모자람(`/mnt/c:2 /mnt/d:2`) → 아무것도 안 바꾸고 실패. 추적 안 하는 파일(`laptop/config.local.cmd`)은 그대로 둔다.
   - 옛 커밋이 늦게 오면 아무것도 안 함. `rollback_to`를 적었을 때만 `git reset --keep`으로 되돌림. 직전 커밋은 `refs/infra-deploy/prev`.
-  - 실행 중 스크립트: `laptop/**/*.cmd`가 바뀔 때만 멈춤 표시(`/mnt/c/ProgramData/infra-deploy/watchdog.pause`)를 세우고, `inside.prom`·`watchdog.prom`이 방금 쓰인 순간(회차가 막 끝남)을 최대 150초 기다렸다 받고, 표시를 지운다. 이미 있던 표시는 안 건드림.
+  - 실행 중 스크립트: `laptop/**/*.cmd`가 바뀔 때만 멈춤 표시(`/mnt/c/ProgramData/infra-deploy/watchdog.pause`)를 세우고, `inside.prom`·`watchdog.prom`이 방금(20초 안) 쓰인 순간(회차가 막 끝남)을 최대 150초 기다리고, 뒤따르는 `host-check.cmd`가 끝나게 10초 더 쉰 뒤 받고, 표시를 지운다. 이미 있던 표시는 안 건드림.
   - 앱 배포 잠금(`/tmp/oldcozy-laptop-deploy.lock`)은 안 쓴다(앱 배포는 자기 러너 폴더의 infra 사본을 써서 겹쳐도 탈이 없고, 같이 쓰면 써봄 빌드 뒤에 줄을 선다). 자기 잠금만.
   - 요약: 커밋 → 커밋, 바뀐 파일, 다시 돌려야 하는 파일(`install-tasks.cmd`·`install-exporter.cmd`·`oci-retry/install.sh`)과 명령, 되돌리는 법.
 - [x] `ci-cd/RUNNER.md` 11번(infra 러너 등록·첫 적용 순서·되돌리기), 10-2 묶음 파일 이름(`runner.tar.gz`) 고침.

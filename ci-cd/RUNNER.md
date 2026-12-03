@@ -344,7 +344,7 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "cd /mn
 1. 운영 폴더가 `main`이고 커밋 안 된 변경이 없는지 본다. 있으면 **아무것도 하지 않고 실패**. 노트북에만 있는 커밋이 있어도 실패.
 2. 바뀐 파일을 센다. 1분마다 도는 배치 파일(`laptop/**/*.cmd`)이 바뀌면:
    watchdog 멈춤 표시 `C:\ProgramData\infra-deploy\watchdog.pause`를 세우고 → 감시 스크립트의 이번 회차가 끝나길 기다렸다가
-   (`inside.prom`·`watchdog.prom`이 방금 새로 쓰인 순간, 최대 150초) → 받고 → 표시를 지운다(실패·취소여도).
+   (`inside.prom`·`watchdog.prom`이 방금 새로 쓰인 순간 + 10초, 최대 150초) → 받고 → 표시를 지운다(실패·취소여도).
    사용자가 먼저 세워 둔 멈춤 표시는 건드리지 않는다. 그 밖의 파일만 바뀌었으면 바로 받는다.
 3. 러너가 받은 폴더에서 가져와 빨리 감기(`git merge --ff-only`). GitHub에 다시 접속하지 않는다.
 4. 실행 요약(Actions → Deploy 실행 → Summary): 어느 커밋에서 어느 커밋으로, 바뀐 파일, **다시 돌려야 하는 파일과 그 명령**, 되돌리는 법.
