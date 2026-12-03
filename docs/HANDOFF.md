@@ -69,13 +69,22 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 사용자가 바라는 것(12-02): Aside 프로그램이 꺼졌을 때 다시 켜기, 연결기(에이전트)가 불필요하게 여러 개 떴을 때 정리. 지금 watchdog에는 없다(연결기는 "하나도 없으면 켠다"만). 모델이 아니라 watchdog 규칙으로 넣기로 얘기함. 겹침은 먼저 숫자만 내고 알림 → 믿을 만하면 자동 정리. 노트북에서 Aside 실행 파일 이름·켜는 방법 확인이 먼저. monitor 담당 몫, 사용자 진행 승인은 아직.
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
-## 다음 할 일
-1. OCI: 노트북 타이머가 5분마다 시도 중. 가끔 기록을 물어보고(위 명령), "만들어짐"이 나오면 `monitor/SETUP.md` 순서로(monitor 담당). E2.1.Micro로 먼저 시작하는 안은 사용자가 대기로 둠.
-2. watchdog: 설치 끝. 내일 기록 확인, 써봄 메인에 알리기, Aside 꺼짐·연결기 겹침 규칙(사용자와 정한 뒤 monitor 담당).
-3. (끝) 새 연결기 재시작 방식 실제 확인: Deploy #7에서 됨.
-4. 써봄 자동 배포: 루다가 며칠 잘 돈 뒤 cicd가 `ci-cd/templates/blog-auto/`를 만들고, 써봄 메인 세션(Orca blog-auto)에 전달. 써봄 연결기는 PowerShell 실행기(`scripts/run_trial_agent.ps1`, Job Object)라 루다와 방식이 다르다 → PID 파일을 쓸지 먼저 정한다.
-5. 알림 채널(나중).
-6. 행사 뒤 import-auto를 비공개로 돌리면 노트북 WSL git 인증(`DEPLOY_GIT: git.exe`) — `ci-cd/RUNNER.md` 9번.
+## 다음 할 일 (2026-12-03 저녁 기준. 작업 끝마다 여기를 최신으로 고치고 push한다)
+진행 중(다른 세션 몫, infra는 결과 확인):
+1. 써봄 연결기 두 번째 주소: 써봄 세션이 체험단 워커에 맡김(`TRIAL_AGENT_API_BASE=http://100.118.184.104:8000,http://127.0.0.1:8000`, 연결 오류·시간 초과만 다음 주소, claim 다시 받기 번호). 사용자: push 승인 → 서버 `.env` 주소 바꾸기 → 연결기 다시 켜기. infra 쪽 바꿀 것 없음(watchdog은 이미 그 순서, 배포 정규식도 쉼표에 안 깨짐).
+2. 써봄 클립 기능(이미지 약 2.8GB, ffmpeg·Claude Code CLI): 디스크는 충분. 메모리(WSL 4GB, 12-03 남은 것 약 2.4GB)는 첫 실행 때 써봄이 `docker stats`로 봄 → 모자라면 `.wslconfig` memory 올릴지 사용자와 정함(노트북 12GB). 써봄 체험단은 12-03 15:41부터 잠시 멈춤.
+지켜볼 것:
+3. watchdog 기록(`%LOCALAPPDATA%\infra-watchdog\watchdog.log`): 루다 확인 주소를 Tailscale 먼저로 바꾼 뒤(`651034f`, 12-03 Deploy #9 반영) 끊김 줄이 줄었는지.
+4. 루다 연결기 새 주소 순서로 작업이 안 끊기는지(루다 세션).
+기다림:
+5. OCI: 노트북 타이머가 5분마다 2/12·1/6 시도(간격 90초). 사용자가 보류. "만들어짐"이 나오면 `monitor/SETUP.md`(monitor 담당). 오래 걸리면 E2.1.Micro(1GB)에 가볍게 먼저 올리는 안을 다시 정함. 12-03 후기 조사: 도쿄 성공 사례는 PAYG 전환을 같이 한 1건뿐.
+나중:
+6. 알림 채널 정하기(로그인 풀림·디스크 부족 등).
+7. watchdog 자동 조치: Aside 꺼짐 다시 켜기, 연결기 겹침 정리(사용자 승인 뒤, monitor). 참고: 이 노트북에서 `schtasks /run /tn "import-auto 연결기"`는 SUCCESS인데 아무것도 안 떴다.
+8. My GPT: DB 백업, 코덱스 로그인 상태 주소, 진행 중 대화 수(배포가 대화 안 끊게) — my-gpt 세션에 부탁. 바깥 주소 Blackbox 감시는 OCI 뒤.
+9. 노트북 정리: `D:\wsl-backup`(31GB) 삭제(사용자 승인), 옛 Docker 이미지 정리.
+10. infra 손질: CLAUDE.md "저장소 공개" 문장(실제 비공개), Node.js 20 경고(`actions/checkout@v4`), `app_up_test.sh`를 CI에 넣기.
+11. 행사 뒤 import-auto를 비공개로 돌리면 노트북 WSL git 인증(`DEPLOY_GIT: git.exe` 또는 `DEPLOY_SRC_DIR`) — `ci-cd/RUNNER.md` 9번.
 
 ## 노트북에서 알게 된 것
 - 재부팅하면 자동 로그인 → WSL·컨테이너·러너 → 연결기가 사람 손 없이 뜬다. **에이셉 로그인은 풀리고**(Aside에서 다시 로그인) 핀둬둬는 유지된다.
