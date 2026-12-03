@@ -27,8 +27,11 @@ rem   <앱>_HEALTH      첫째 주소
 rem   <앱>_HEALTH_ALT  둘째 주소(비면 첫째만 본다). 둘 중 하나라도 200이면 정상
 rem   <앱>_HEALTH_WSL  3분 실패했을 때 WSL 안에서 불러 볼 주소(WSL 안의 127.0.0.1 포트. Tailscale 주소는 WSL 안에서 닿는지 알 수 없다)
 
-rem 루다(import-auto): 연결기가 127.0.0.1:8100을 쓴다(12-01 장애가 이 길에서 났다). 둘째 주소 없음
-if not defined RUDA_HEALTH set "RUDA_HEALTH=http://127.0.0.1:8100/api/health"
+rem 루다(import-auto): 12-03부터 연결기가 써봄처럼 Tailscale 주소를 먼저, 안 되면 127.0.0.1:8100을 쓴다(run_agent.cmd의 AGENT_SERVER).
+rem   12-03 13:54~ Windows 127.0.0.1 → WSL 중계(virtioproxy)가 10~20초씩 끊김(같은 순간 Tailscale 주소는 200). 12-01 장애도 127.0.0.1 길에서 났다.
+rem   노트북 Tailscale 주소가 바뀌면 SSEOBOM_HEALTH와 함께 여기도 고친다
+if not defined RUDA_HEALTH set "RUDA_HEALTH=http://100.118.184.104:8100/api/health"
+if not defined RUDA_HEALTH_ALT set "RUDA_HEALTH_ALT=http://127.0.0.1:8100/api/health"
 if not defined RUDA_HEALTH_WSL set "RUDA_HEALTH_WSL=http://127.0.0.1:8100/api/health"
 if not defined RUDA_DIR set "RUDA_DIR=/mnt/d/prod/ruda"
 if not defined RUDA_SERVICE set "RUDA_SERVICE=backend"
@@ -95,8 +98,9 @@ rem   마지막응답뒤초가 999999(루다: 서버가 켜진 뒤 한 번도 �
 rem   200이 아니면(써봄은 DB를 못 읽으면 503과 "-1 -1 -1 -1 -1") "못 물어봄"으로 본다. 둘째 줄부터는 읽지 않는다(써봄은 둘째 줄이 한글 칸 설명)
 rem   <앱>_AGENT_STATUS      첫째 주소
 rem   <앱>_AGENT_STATUS_ALT  둘째 주소(비면 첫째만). 첫째가 응답하지 않거나 200이 아닐 때만 본다. health와 같은 생각(둘 중 하나)
-rem 루다: import-auto 5b09bfd(12-03)부터 있음. 숫자 넷
-if not defined RUDA_AGENT_STATUS set "RUDA_AGENT_STATUS=http://127.0.0.1:8100/api/agent/status.txt"
+rem 루다: import-auto 5b09bfd(12-03)부터 있음. 숫자 넷. health와 같은 순서(Tailscale 먼저, 안 되면 127.0.0.1)
+if not defined RUDA_AGENT_STATUS set "RUDA_AGENT_STATUS=http://100.118.184.104:8100/api/agent/status.txt"
+if not defined RUDA_AGENT_STATUS_ALT set "RUDA_AGENT_STATUS_ALT=http://127.0.0.1:8100/api/agent/status.txt"
 rem 써봄: blog-auto f6f803c(12-03)부터 있음. 숫자 다섯(다섯째 = 로그인이 풀린 서비스 수).
 rem   health와 같은 순서: Tailscale 주소 먼저(Aside가 일하는 동안 127.0.0.1:8000이 거부되는 일이 있음), 안 되면 127.0.0.1
 rem   노트북 Tailscale 주소가 바뀌면 SSEOBOM_HEALTH와 함께 여기도 고친다
