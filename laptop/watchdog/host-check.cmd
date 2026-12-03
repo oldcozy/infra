@@ -65,10 +65,18 @@ for %%d in (%DISK_DRIVES%) do >> "%TMPF%" echo laptop_disk_low{volume="%%d:"} !D
 >> "%TMPF%" echo # TYPE laptop_agent_connected gauge
 if defined A_CONN_ruda >> "%TMPF%" echo laptop_agent_connected{app="ruda"} !A_CONN_ruda!
 if defined A_CONN_sseobom >> "%TMPF%" echo laptop_agent_connected{app="sseobom"} !A_CONN_sseobom!
->> "%TMPF%" echo # HELP laptop_agent_last_seen_seconds Seconds since the app last heard from its connector (status URL).
+>> "%TMPF%" echo # HELP laptop_agent_last_seen_seconds Seconds since the app last heard from its connector (status URL). No sample if never heard.
 >> "%TMPF%" echo # TYPE laptop_agent_last_seen_seconds gauge
 if defined A_SEEN_ruda >> "%TMPF%" echo laptop_agent_last_seen_seconds{app="ruda"} !A_SEEN_ruda!
 if defined A_SEEN_sseobom >> "%TMPF%" echo laptop_agent_last_seen_seconds{app="sseobom"} !A_SEEN_sseobom!
+>> "%TMPF%" echo # HELP laptop_agent_busy_jobs Jobs the connector is working on, told by the app (status URL). While above 0, a growing last_seen is normal.
+>> "%TMPF%" echo # TYPE laptop_agent_busy_jobs gauge
+if defined A_BUSY_ruda >> "%TMPF%" echo laptop_agent_busy_jobs{app="ruda"} !A_BUSY_ruda!
+if defined A_BUSY_sseobom >> "%TMPF%" echo laptop_agent_busy_jobs{app="sseobom"} !A_BUSY_sseobom!
+>> "%TMPF%" echo # HELP laptop_agent_logged_out_services Services whose login is gone, told by the app (5th number of the status URL, if any).
+>> "%TMPF%" echo # TYPE laptop_agent_logged_out_services gauge
+if defined A_OUT_ruda >> "%TMPF%" echo laptop_agent_logged_out_services{app="ruda"} !A_OUT_ruda!
+if defined A_OUT_sseobom >> "%TMPF%" echo laptop_agent_logged_out_services{app="sseobom"} !A_OUT_sseobom!
 >> "%TMPF%" echo # HELP laptop_aside_processes Processes with this image name (Aside.exe 0 = Aside is closed). -1 if tasklist gave nothing.
 >> "%TMPF%" echo # TYPE laptop_aside_processes gauge
 if defined ASIDE_IMAGE >> "%TMPF%" echo laptop_aside_processes{image="%ASIDE_IMAGE%"} !ASIDE_N!
@@ -187,25 +195,58 @@ set "DEAD=0"
 :agent_save
 set "agent_dead_%AN%=!DEAD!"
 call :saven agent_dead_%AN%
-rem 앱이 알려 주는 연결 상태(주소가 정해졌을 때만). 본문 첫 줄 "붙음 연결기수 마지막응답뒤초 진행중작업수"
+rem 앱이 알려 주는 연결 상태(주소가 정해졌을 때만). 본문 첫 줄 "붙음 연결기수 마지막응답뒤초 진행중작업수 [로그인풀린서비스수]"
+rem 숫자가 넷(루다)이든 다섯(써봄 제안)이든 읽는다. 첫째가 숫자가 아니면 못 읽은 것(-1)
 set "A_CONN_%AN%="
 set "A_SEEN_%AN%="
+set "A_BUSY_%AN%="
+set "A_OUT_%AN%="
 set "SU=!%~2_AGENT_STATUS!"
 if not defined SU exit /b 0
 set "A_CONN_%AN%=-1"
 set "S1="
 set "S3="
+set "S4="
+set "S5="
+set "GOT="
 set "SF=%STATE_DIR%\status.tmp"
 curl.exe -s -f -m 5 "!SU!" > "%SF%" 2>nul
-if not errorlevel 1 for /f "usebackq tokens=1-3" %%a in ("%SF%") do if not defined S1 (
+if not errorlevel 1 for /f "usebackq tokens=1-5" %%a in ("%SF%") do if not defined GOT (
+    set "GOT=1"
     set "S1=%%a"
     set "S3=%%c"
+    set "S4=%%d"
+    set "S5=%%e"
 )
 del "%SF%" >nul 2>&1
 call :digits S1
 call :digits S3
-if defined S1 set "A_CONN_%AN%=!S1!"
-if defined S1 if defined S3 set "A_SEEN_%AN%=!S3!"
+call :digits S4
+call :digits S5
+rem 마지막 응답 뒤 초: 999999(루다: 한 번도 못 들음)와 -1(써봄: 기록 없음. 숫자가 아니라 위에서 비워짐)은 지표를 내지 않는다
+if "!S3!"=="999999" set "S3="
+call :loadn agent_off_%AN%
+set "OFF=!agent_off_%AN%!"
+if not defined S1 goto status_save
+set "A_CONN_%AN%=!S1!"
+if defined S3 set "A_SEEN_%AN%=!S3!"
+if defined S4 set "A_BUSY_%AN%=!S4!"
+if defined S5 set "A_OUT_%AN%=!S5!"
+rem 붙음 0이 이어지는 것만 문제로 본다. 배포 표시가 있는 동안은 세지 않는다(백엔드를 다시 켠 직후 잠깐은 0이 정상).
+rem 주소가 응답하지 않는 것(-1)은 서버가 내려간 것이라 여기서 세지 않는다(health 쪽 몫). 숫자만 낸다(끄고 켜지 않음)
+set "SEENTXT=모름"
+if defined S3 set "SEENTXT=!S3!초 전"
+if not "!S1!"=="0" goto status_on
+if exist "%DEPLOY_FLAG%" goto status_save
+set /a OFF+=1
+if !OFF!==%AGENT_OFF_LOG% call :log "%AN% 연결기가 서버에 붙어 있지 않음(%AGENT_OFF_LOG%분째. 서버는 응답함, 마지막 소식 !SEENTXT!) - 지금은 기록만 함"
+goto status_save
+:status_on
+if !OFF! GEQ %AGENT_OFF_LOG% call :log "%AN% 연결기가 서버에 다시 붙음(!OFF!분 만에)"
+set "OFF=0"
+:status_save
+set "agent_off_%AN%=!OFF!"
+call :saven agent_off_%AN%
 exit /b 0
 
 :aside

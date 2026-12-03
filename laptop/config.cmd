@@ -75,9 +75,13 @@ if not defined RUDA_AGENT_PIDFILE set "RUDA_AGENT_PIDFILE=C:\ProgramData\infra-d
 if not defined SSEOBOM_AGENT_PIDFILE set "SSEOBOM_AGENT_PIDFILE=C:\ProgramData\infra-deploy\sseobom-agent.pid"
 rem PID가 이 분 동안 계속 죽어 있으면 watchdog.log에 한 줄(배포가 연결기를 바꿔 켜는 1분쯤은 정상이라 바로 적지 않음)
 if not defined AGENT_PID_DEAD_LOG set "AGENT_PID_DEAD_LOG=3"
-rem 연결 상태 주소(앱이 만들어 주면 채운다. 비어 있으면 안 봄). 로그인 없이 200, 본문 첫 줄 "붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수"
-rem   예: set "RUDA_AGENT_STATUS=http://127.0.0.1:8100/api/agent/status.txt"
-rem RUDA_AGENT_STATUS, SSEOBOM_AGENT_STATUS
+rem 연결 상태 주소(앱이 알려 준다. 비어 있으면 안 봄). 로그인 없이 200, 본문 첫 줄에 숫자 넷이나 다섯:
+rem   "붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수 [로그인풀린서비스수]"   예: 1 1 12 0
+rem   마지막응답뒤초가 999999(루다: 서버가 켜진 뒤 한 번도 못 들음)나 -1(써봄 제안: 기록 없음)이면 "모름"으로 본다
+rem   루다: import-auto 5b09bfd(12-03)부터 있음. 써봄: 아직 없음(제안은 /health/agent.txt, 숫자 다섯) → 생기면 SSEOBOM_AGENT_STATUS를 채운다
+if not defined RUDA_AGENT_STATUS set "RUDA_AGENT_STATUS=http://127.0.0.1:8100/api/agent/status.txt"
+rem 붙음이 0인 채로 이 분 동안 이어지면 watchdog.log에 한 줄(배포 표시가 있는 동안은 세지 않음: 백엔드를 다시 켠 직후 잠깐은 0이 정상)
+if not defined AGENT_OFF_LOG set "AGENT_OFF_LOG=3"
 
 rem ---- Aside(host-check.cmd) ----
 rem 프로세스 이름(tasklist의 이미지 이름, 대소문자 그대로). 브라우저 본체 Aside.exe는 켜져 있으면 여러 개(12-03 노트북: 19개), 0개면 꺼진 것.

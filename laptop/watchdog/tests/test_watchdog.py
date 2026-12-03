@@ -3,7 +3,8 @@
 가짜 wsl(fake-wsl.cmd)·가짜 tasklist(fake-tasklist.cmd)·로컬 HTTP 서버로 돌린다. 실제 WSL·작업 스케줄러는 건드리지 않는다.
 돌리는 법(cmd, 저장소 맨 위에서):   python laptop\\watchdog\\tests\\test_watchdog.py
 하나만:                             python laptop\\watchdog\\tests\\test_watchdog.py WatchdogTest.test_pause_flag
-파이썬 3.9 이상, 따로 깔 것 없음. 5분쯤 걸린다(1회차가 2~3초).
+파이썬 3.9 이상, 따로 깔 것 없음. 5~6분 걸린다(1회차가 2~3초).
+CI(.github/workflows/ci.yml의 "watchdog 시험(Windows)")에서도 돈다. 거기는 영어 Windows라 날짜 꼴·코드페이지가 다르다.
 """
 import http.server
 import json
@@ -71,17 +72,21 @@ class Box:
             SSEOBOM_HEALTH_ALT=base + "/sseobom-alt",
             SSEOBOM_HEALTH_WSL="http://in/sseobom",
             SSEOBOM_DIR="/fake/sseobom",
-            WSL_PING_SEC="3",
-            WSL_START_SEC="3",
+            # 느린 PC(GitHub 러너)에서 가짜 wsl이 늦게 끝나도 "응답 없음"으로 보지 않게 넉넉히 둔다
+            WSL_PING_SEC="8",
+            WSL_START_SEC="8",
             WSL_SHUTDOWN_WAIT_SEC="0",
-            WSL_STATE_SEC="5",
+            WSL_STATE_SEC="15",
             DISK_DRIVES="C",
             DISK_MIN_GB_C="0",
             RUDA_AGENT_PIDFILE=str(self.fake / "ruda-agent.pid"),
             SSEOBOM_AGENT_PIDFILE=str(self.fake / "sseobom-agent.pid"),
             ASIDE_EXE=str(self.fake / "aside-start.cmd"),
         )
-        for name in ("RUDA_AGENT_STATUS", "SSEOBOM_AGENT_STATUS", "ASIDE_AUTOSTART"):
+        # 루다 연결 상태 주소는 config.cmd에 기본값이 있다 → 시험에서는 로컬 서버로 돌린다(기본 응답: 붙어 있음)
+        self.env["RUDA_AGENT_STATUS"] = base + "/ruda-status"
+        self.server.answers["/ruda-status"] = (200, "1 1 3 0\n")
+        for name in ("SSEOBOM_AGENT_STATUS", "ASIDE_AUTOSTART"):
             self.env.pop(name, None)
         # 기본: WSL 켜져 있음, Aside 켜져 있음
         self.touch("running")
@@ -301,7 +306,7 @@ class WatchdogTest(Base):
         b = self.b
         b.touch("hang_once")
         b.run()
-        self.assertIn("WSL 다시 켬: WSL 응답 없음(3초 안에 응답 없음)", b.log())
+        self.assertIn("WSL 다시 켬: WSL 응답 없음(8초 안에 응답 없음)", b.log())
         self.assertIn("WSL 다시 켜짐", b.log())
         self.assertEqual(len(b.calls("--shutdown")), 1)
         b.touch("hang_once")
@@ -448,7 +453,8 @@ class WatchdogTest(Base):
         self.assertNotIn(b"\xef\xbf\xbd", raw)
         self.assertIn("a=1&b=2", b.log())
         for line in b.log().splitlines():
-            self.assertRegex(line, r"^\S+ \d\d:\d\d:\d\d \S")
+            # 날짜 꼴은 Windows 언어마다 다르다(한국어 "2026-12-03", 영어 "Wed 12/03/2026") → 시각만 본다
+            self.assertRegex(line, r"^\S.*? \d\d:\d\d:\d\d \S")
 
 
 class HostCheckTest(Base):
@@ -538,7 +544,8 @@ class HostCheckTest(Base):
         self.assertEqual(h['laptop_agent_pid_alive{app="ruda"}'], "1")
         self.assertEqual(h['laptop_agent_pidfile_present{app="sseobom"}'], "0")
         self.assertEqual(h['laptop_agent_pid_alive{app="sseobom"}'], "0")
-        self.assertNotIn('laptop_agent_connected{app="ruda"}', h)
+        self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
+        self.assertNotIn('laptop_agent_connected{app="sseobom"}', h)  # 주소가 비어 있으면 안 봄
         b.touch("sseobom-agent.pid", "222")  # 그 번호의 프로세스가 없음
         b.touch("ruda-agent.pid", "333")  # 번호는 살아 있지만 python이 아님(번호가 다른 프로그램에 다시 쓰임)
         b.run(times=2)
@@ -565,8 +572,56 @@ class HostCheckTest(Base):
         h = self.host()
         self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
         self.assertEqual(h['laptop_agent_last_seen_seconds{app="ruda"}'], "12")
+        self.assertEqual(h['laptop_agent_busy_jobs{app="ruda"}'], "0")
+        self.assertNotIn('laptop_agent_logged_out_services{app="ruda"}', h)  # 숫자가 넷이면 다섯째는 없음
         self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "-1")
         self.assertNotIn('laptop_agent_last_seen_seconds{app="sseobom"}', h)
+        self.assertEqual(b.log(), "")
+
+    def test_agent_status_formats(self):
+        """루다(숫자 넷, 못 들었으면 999999)와 써봄 제안(숫자 다섯, 기록 없으면 -1)을 둘 다 읽는다"""
+        b = self.b
+        b.env["SSEOBOM_AGENT_STATUS"] = b.base + "/sseobom-status"
+        b.answer("/ruda-status", 200, "0 0 999999 0\n")  # 백엔드를 다시 켠 직후
+        b.answer("/sseobom-status", 200, "1 1 -1 2 1\n")  # 기록 없음, 작업 2개, 로그인 풀린 서비스 1개
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "0")
+        self.assertNotIn('laptop_agent_last_seen_seconds{app="ruda"}', h)  # 999999는 "모름"
+        self.assertEqual(h['laptop_agent_busy_jobs{app="ruda"}'], "0")
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "1")
+        self.assertNotIn('laptop_agent_last_seen_seconds{app="sseobom"}', h)  # -1도 "모름"
+        self.assertEqual(h['laptop_agent_busy_jobs{app="sseobom"}'], "2")
+        self.assertEqual(h['laptop_agent_logged_out_services{app="sseobom"}'], "1")
+        b.answer("/ruda-status", 200, "1 1 840 1\n")  # 작업 중에는 셋째가 커져도 붙음 1 → 정상
+        b.answer("/sseobom-status", 200, "<html>login</html>\n")  # 숫자가 아니면 못 읽은 것
+        b.run()
+        h = self.host()
+        self.assertEqual(h['laptop_agent_connected{app="ruda"}'], "1")
+        self.assertEqual(h['laptop_agent_last_seen_seconds{app="ruda"}'], "840")
+        self.assertEqual(h['laptop_agent_busy_jobs{app="ruda"}'], "1")
+        self.assertEqual(h['laptop_agent_connected{app="sseobom"}'], "-1")
+        self.assertEqual(b.log(), "")
+
+    def test_agent_not_attached_logs_after_3_minutes_but_not_during_deploy(self):
+        b = self.b
+        b.answer("/ruda-status", 200, "0 1 75 0\n")
+        b.flag(0)
+        b.run(times=4)  # 배포 표시가 있는 동안은 세지 않음(배포 직후 잠깐은 0이 정상)
+        self.assertNotIn("붙어 있지 않음", b.log())
+        b.deploy_flag.unlink()
+        b.run(times=2)
+        self.assertNotIn("붙어 있지 않음", b.log())
+        b.run(times=2)
+        self.assertEqual(self.count("ruda 연결기가 서버에 붙어 있지 않음(3분째. 서버는 응답함, 마지막 소식 75초 전)"), 1)
+        b.answer("/ruda-status", 500, "x")  # 주소가 응답 안 함(서버 내려감)은 붙음 0으로 세지 않고, 돌아온 것으로도 치지 않음
+        b.run()
+        self.assertEqual(self.host()['laptop_agent_connected{app="ruda"}'], "-1")
+        self.assertNotIn("다시 붙음", b.log())
+        b.answer("/ruda-status", 200, "1 1 2 0\n")
+        b.run()
+        self.assertIn("ruda 연결기가 서버에 다시 붙음(4분 만에)", b.log())
+        self.assertEqual(b.calls("--shutdown"), [])  # 숫자와 로그만
 
     def test_aside_counts_and_no_autostart_by_default(self):
         b = self.b
@@ -742,4 +797,10 @@ class StaticTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # 시험 이름·설명이 한글이다. 영어 Windows(cp1252)에서는 그대로 찍다가 UnicodeEncodeError로 죽으므로 UTF-8로 찍는다
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
     unittest.main(verbosity=2)
