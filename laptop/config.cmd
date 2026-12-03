@@ -1,19 +1,26 @@
 @echo off
 rem 노트북 쪽 감시 스크립트가 같이 쓰는 설정. 비밀값은 넣지 않는다.
 rem 경로·이름이 노트북과 다르면 여기만 고친다. 이미 환경변수로 정해져 있으면 그 값을 쓴다(시험용).
+rem 노트북에서만 다르게 둘 값(예: ASIDE_AUTOSTART=1)은 이 파일을 고치지 말고 옆에 config.local.cmd를 만들어
+rem   set "ASIDE_AUTOSTART=1"  처럼 적는다(이 파일을 고치면 다음 git pull이 막힌다). 거기 적은 값이 먼저다.
+if exist "%~dp0config.local.cmd" call "%~dp0config.local.cmd"
 
 rem windows_exporter textfile 폴더(install-exporter.cmd의 TEXTFILE_DIRS와 같아야 한다)
 if not defined METRICS_DIR set "METRICS_DIR=C:\ProgramData\infra-metrics"
 rem 기록(watchdog.log, memory.log, 상태 파일)
 if not defined STATE_DIR set "STATE_DIR=%LOCALAPPDATA%\infra-watchdog"
 rem 배포 중 표시 파일. 있으면 watchdog은 다시 켜기를 쉰다. 배포(deploy.sh)가 받기 직전에 만들고 1분마다 시각을 새로 고치며 끝·실패·취소 때 지운다.
-rem 시각이 DEPLOY_MAX_PAUSE분 넘게 그대로면(배포가 죽고 남은 표시) 무시한다.
+rem 시각이 DEPLOY_MAX_PAUSE분 넘게 그대로면(배포가 죽고 남은 표시) 무시한다. WSL이 꺼져 있는 것이 확인되면 바로 무시한다.
 rem WSL에서 보면 /mnt/c/ProgramData/infra-deploy/deploying
 if not defined DEPLOY_FLAG set "DEPLOY_FLAG=C:\ProgramData\infra-deploy\deploying"
+rem 멈춤 표시 파일. 있으면 watchdog은 아무것도 하지 않는다(WSL을 켜지도 끄지도 않음, 지표·로그만). 사람이 WSL·디스크를 손볼 때 만든다.
+rem   만들기: echo 손보는 중> C:\ProgramData\infra-deploy\watchdog.pause     지우기: del C:\ProgramData\infra-deploy\watchdog.pause
+if not defined PAUSE_FLAG set "PAUSE_FLAG=C:\ProgramData\infra-deploy\watchdog.pause"
 
 if not defined WSL_DISTRO set "WSL_DISTRO=Ubuntu"
 rem 시험할 때만 가짜로 바꾼다(빈칸 없는 경로)
 if not defined WSL_EXE set "WSL_EXE=wsl.exe"
+if not defined TASKLIST_EXE set "TASKLIST_EXE=tasklist.exe"
 
 rem health 주소는 "연결기가 실제로 쓰는 길"로 본다(Windows에서 curl.exe).
 rem   <앱>_HEALTH      첫째 주소
@@ -41,7 +48,48 @@ rem   WSL_AFTER분 실패 → WSL 다시 켬. 진행 중 작업이 있으면 BUS
 if not defined RESTART_AFTER set "RESTART_AFTER=3"
 if not defined WSL_AFTER set "WSL_AFTER=12"
 if not defined BUSY_MAX_WAIT set "BUSY_MAX_WAIT=30"
-if not defined DEPLOY_MAX_PAUSE set "DEPLOY_MAX_PAUSE=30"
+rem 배포 표시 시각이 이 분 넘게 그대로면 무시. 살아 있는 배포는 60초마다 새로 고치므로(deploy.sh DEPLOY_FLAG_TOUCH_SEC) 10분이면 열 번 놓친 것
+if not defined DEPLOY_MAX_PAUSE set "DEPLOY_MAX_PAUSE=10"
 rem WSL을 다시 켠 뒤 이 횟수(분) 동안은 'WSL 응답 없음'으로 또 다시 켜지 않는다(켜지는 중일 수 있음)
 if not defined WSL_COOLDOWN set "WSL_COOLDOWN=5"
+rem WSL을 켜려 했는데 못 켰을 때 다음 시도까지 쉬는 분(1번째 실패 뒤, 2번째 실패 뒤, ...). 마지막 값이 되풀이된다.
+rem   C 드라이브가 가득 차 못 켜지는 때(12-02)처럼 되풀이해도 소용없는 경우에 방해하지 않으려고 둔다
+if not defined WSL_RETRY_WAITS set "WSL_RETRY_WAITS=1 2 5 10 30"
+rem 기다리는 초: WSL 응답(굳음 판단), 다시 켠 뒤 응답, wsl --shutdown 뒤 쉼, 켜져 있는지 묻기(wsl -l)
+if not defined WSL_PING_SEC set "WSL_PING_SEC=60"
+if not defined WSL_START_SEC set "WSL_START_SEC=120"
+if not defined WSL_SHUTDOWN_WAIT_SEC set "WSL_SHUTDOWN_WAIT_SEC=10"
+if not defined WSL_STATE_SEC set "WSL_STATE_SEC=20"
+
+rem ---- 디스크 남은 공간(host-check.cmd) ----
+rem 볼 드라이브 글자(빈칸으로 나눔)와 드라이브마다 기준(GB). 이보다 적으면 watchdog.log에 한 줄(DISK_WARN_EVERY분에 한 번).
+rem 배포 전 확인 기준(ci-cd/deploy.sh)이 C 10GB·D 20GB라서 그보다 먼저 알리게 C 15·D 30으로 둔다
+if not defined DISK_DRIVES set "DISK_DRIVES=C D"
+if not defined DISK_MIN_GB_C set "DISK_MIN_GB_C=15"
+if not defined DISK_MIN_GB_D set "DISK_MIN_GB_D=30"
+if not defined DISK_WARN_EVERY set "DISK_WARN_EVERY=60"
+
+rem ---- 연결기(host-check.cmd) ----
+rem 연결기가 시작할 때 자기 PID를 적는 파일(배포와 같은 파일). 이 PID가 python으로 살아 있는지 tasklist로 본다
+if not defined RUDA_AGENT_PIDFILE set "RUDA_AGENT_PIDFILE=C:\ProgramData\infra-deploy\ruda-agent.pid"
+if not defined SSEOBOM_AGENT_PIDFILE set "SSEOBOM_AGENT_PIDFILE=C:\ProgramData\infra-deploy\sseobom-agent.pid"
+rem PID가 이 분 동안 계속 죽어 있으면 watchdog.log에 한 줄(배포가 연결기를 바꿔 켜는 1분쯤은 정상이라 바로 적지 않음)
+if not defined AGENT_PID_DEAD_LOG set "AGENT_PID_DEAD_LOG=3"
+rem 연결 상태 주소(앱이 만들어 주면 채운다. 비어 있으면 안 봄). 로그인 없이 200, 본문 첫 줄 "붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수"
+rem   예: set "RUDA_AGENT_STATUS=http://127.0.0.1:8100/api/agent/status.txt"
+rem RUDA_AGENT_STATUS, SSEOBOM_AGENT_STATUS
+
+rem ---- Aside(host-check.cmd) ----
+rem 프로세스 이름(tasklist의 이미지 이름, 대소문자 그대로). 브라우저 본체 Aside.exe는 켜져 있으면 여러 개(12-03 노트북: 19개), 0개면 꺼진 것.
+rem 명령줄 도구 aside.exe(소문자)는 세지 않는다. 안 보려면 config.local.cmd에서 set "ASIDE_IMAGE=" 로 비운다.
+if not defined ASIDE_IMAGE set "ASIDE_IMAGE=Aside.exe"
+if not defined ASIDE_DAEMON_IMAGE set "ASIDE_DAEMON_IMAGE=aside-daemon.exe"
+rem 자동으로 다시 켜기. 기본은 끔(0): 켜도 로그인이 풀려 있으면 일을 못 하므로 며칠 지켜본 뒤 사용자가 1로 바꾼다(config.local.cmd)
+rem   켜는 조건: Aside.exe 0개가 ASIDE_START_AFTER분 이어짐 + 멈춤 표시 없음 + 배포 표시 없음 + WSL 응답 + 진행 중 작업 0
+rem   켠 뒤 ASIDE_RETRY_WAIT분은 다시 안 켠다. ASIDE_MAX_TRIES번 켜도 안 뜨면 그만둔다(Aside가 한 번 보이면 다시 셈)
+if not defined ASIDE_AUTOSTART set "ASIDE_AUTOSTART=0"
+if not defined ASIDE_EXE set "ASIDE_EXE=C:\Program Files\Aside\Application\Aside.exe"
+if not defined ASIDE_START_AFTER set "ASIDE_START_AFTER=5"
+if not defined ASIDE_RETRY_WAIT set "ASIDE_RETRY_WAIT=10"
+if not defined ASIDE_MAX_TRIES set "ASIDE_MAX_TRIES=3"
 exit /b 0
