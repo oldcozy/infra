@@ -19,7 +19,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 써봄 연결 상태 주소(12-03, blog-auto `f6f803c`): `/health/agent.txt`, 숫자 다섯(다섯째 = 로그인 풀린 서비스 수), 바깥에서는 404. `laptop/config.cmd`에 `SSEOBOM_AGENT_STATUS`(Tailscale 주소 먼저)·`_ALT`(127.0.0.1)로 넣음. push `7ea50de` → CI #3 → Deploy #5(41초) 자동 반영 뒤 노트북 `host.prom`에서 써봄 `connected 1`·`last_seen 0`·`busy_jobs 0`·`logged_out_services 0` 확인(사용자). 서버 응답 실물 `1 1 0 0 0`. 로그인 풀림(다섯째 1 이상)을 로그·알림으로 올릴지는 아직 안 정함.
 - 앱 쪽 부탁(끝): 써봄 메인 제안은 `/health/agent.txt`(바깥에서 안 닿음), 숫자 다섯(다섯째 = 로그인 풀린 서비스 수). 사용자 확인 뒤 만든다고 함. 루다·써봄 메인에 "연결 상태를 로그인 없이 알려 주는 주소"(`/api/agent/status.txt`, 첫 줄 `붙음 연결기수 마지막응답뒤초 진행중작업수`). 받으면 `laptop/config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`에 넣는다.
 - OCI: 12-03부터 작은 크기(1 OCPU/6GB)도 같이 시도(노트북 `sizes.conf`). 만들기 요청을 연달아 보내면 429가 나서 크기 사이 간격을 스스로 찾게 함.
-- OCI 간격(12-03 오후): 크기 사이 간격이 **90초**로 자리 잡음(`gap.json`. 60·80초는 429). 아직 자리 없음.
+- OCI 간격(12-03 오후): 크기 사이 간격이 **90초**로 자리 잡음(`gap.json`. 60·80초는 429). 12-04 10:52까지 자리 없음(2/12·1/6 모두). 12-03 16:11에 한 번 `문제:`(OCI 주소 이름 풀기 실패, 그 회차만 네트워크가 잠깐 끊긴 것으로 봄. 다음 회차부터 정상).
 - **새 앱 My GPT(12-03, `oldcozy/my-gpt` 비공개, 앱 세션 `D:\dev\my-gpt`)**: Seul·본인용 휴대폰 대화 앱. 회사 Business 좌석의 Codex App Server를 컨테이너 안에서 씀(API 키 없음). 노트북 `D:\prod\my-gpt`, 컨테이너 `my-gpt`, `127.0.0.1:8200`, 볼륨 `my-gpt_mygpt_data`.
   - 자동 배포: 틀 `ci-cd/templates/my-gpt/`, 러너 `mygpt-laptop`(RUNNER 12번). 비공개라 `DEPLOY_SRC_DIR`(러너가 받은 폴더에서 가져옴). 첫 Deploy는 403(토큰 Repository access가 my-gpt였음 → 사용자가 infra로 고침) → 다시 돌려 성공, `/health` `{"ok":true}`. 계정 만들기·서버 코덱스 로그인은 사용자가 끝냄.
   - watchdog: 8200 실패면 그 컨테이너만 다시 띄움(WSL 다시 켜기에는 안 넣음). 다시 띄울 때 빌드하지 않음(`app-up.sh`, `--no-build`, 이미지 없으면 그만둠. `2620117`) — 처음에 watchdog이 폴더를 보자마자 빌드해 버렸던 것을 고침. CI #5·Deploy #7 자동 반영 확인.
