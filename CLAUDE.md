@@ -10,7 +10,7 @@
 - 감시는 **OCI 무료 등급(Always Free) ARM 서버**에 Grafana + Prometheus + Blackbox를 Docker로 직접 올린다. **크레딧이 드는 자원은 만들지 않는다.**
 - 노트북 ↔ OCI는 **Tailscale**(노트북은 이미 가입: `desktop-fmb81i0`, 100.118.184.104). Prometheus가 노트북에서 가져온다(pull). 노트북 쪽은 인터넷에 문을 열지 않는다.
 - 그라파나 화면은 처음에는 Tailscale 안에서만 본다. 알림 채널은 나중에 정한다.
-- 저장소는 지금 **공개(public)** 다(행사 신청 때문, 끝나면 비공개로 돌림). 그래서 자체 러너가 남의 코드를 돌리지 않게 한다: 배포 워크플로는 `push`(main)와 `workflow_dispatch`만, `pull_request`·`pull_request_target`에는 자체 러너를 쓰지 않는다. 비밀값은 워크플로 로그에 찍지 않는다.
+- infra 저장소는 **비공개(private)** 다. 앱 저장소(`import-auto`)는 행사 신청 때문에 잠시 공개일 수 있다. 어느 쪽이든 자체 러너가 남의 코드를 돌리지 않게 한다: 배포 워크플로는 `push`(main)와 `workflow_dispatch`만, `pull_request`·`pull_request_target`에는 자체 러너를 쓰지 않는다. 비밀값은 워크플로 로그에 찍지 않는다.
 
 ## 지킬 것
 - 비밀값(러너 등록 토큰, Tailscale 키, Grafana 관리자 비밀번호, OCI 키, Cloudflare 토큰)은 코드·커밋·채팅에 넣지 않는다. `.env`는 커밋하지 않는다(`.env.example`만).
@@ -28,7 +28,7 @@
 - `docs/`: `PLAN.md`(그림·결정), `tasks/`(기능별 할 일), `HANDOFF.md`
 
 ## 에이전트 분담 (Orca)
-- 메인(조정): 지금은 루다 메인 세션(회사 PC)이 조정한다. 공통 문서·규칙, `main` 합치기.
+- 메인(조정): `D:\dev\infra`의 infra 메인 세션(회사 PC·집 PC 어디서든 이 폴더 `main`에서 연 세션). 공통 문서·규칙, `main` 합치기. (12-01~02는 루다 메인 세션이 대신 했다.)
 - `cicd`: `ci-cd/**`, `docs/tasks/cicd.md`
 - `monitor`: `monitor/**`, `laptop/**`, `docs/tasks/monitor.md`
 - 정의는 `.claude/agents/`, 규칙은 `.claude/agent-rules.md`.
