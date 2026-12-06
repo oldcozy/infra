@@ -85,7 +85,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 7. watchdog 자동 조치: Aside 꺼짐 다시 켜기, 연결기 겹침 정리(사용자 승인 뒤, monitor). 참고: 이 노트북에서 `schtasks /run /tn "import-auto 연결기"`는 SUCCESS인데 아무것도 안 떴다.
 8. My GPT: DB 백업, 코덱스 로그인 상태 주소, 진행 중 대화 수(배포가 대화 안 끊게) — my-gpt 세션에 부탁. 바깥 주소 Blackbox 감시는 OCI 뒤.
 9. 노트북 정리: `D:\wsl-backup`(31GB) 삭제(사용자 승인), 옛 Docker 이미지 정리.
-10. infra 손질: (끝, 12-06 CLAUDE.md 공개·메인 문장 고침) Node.js 20 경고(`actions/checkout@v4`), `app_up_test.sh`를 CI에 넣기.
+10. (끝, 12-06) infra 손질: CLAUDE.md 공개·메인 문장 고침. 액션을 node24 v7로(checkout·setup-python·setup-node, cicd `7cd17b7`), `app_up_test.sh`를 CI tests에(`eaeb57a`). 노트북 러너 넷 다 2.338.2(필요 2.327.1↑, 배포 로그로 확인). **남은 것: 앱 틀 6개(import-auto·blog-auto·my-gpt의 ci.yml·deploy.yml, 액션 버전만 바뀜)를 각 앱 메인이 다시 넣기.**
 11. 행사 뒤 import-auto를 비공개로 돌리면 노트북 WSL git 인증(`DEPLOY_GIT: git.exe` 또는 `DEPLOY_SRC_DIR`) — `ci-cd/RUNNER.md` 9번.
 
 ## 노트북에서 알게 된 것
