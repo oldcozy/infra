@@ -60,7 +60,7 @@ jobs:
     steps:
       # main 끝을 전체 기록으로 받는다(받을 커밋·되돌릴 커밋이 이 기록 안에 있다). 스크립트는 늘 main 끝의 것을 쓴다
       - name: 저장소 받기(러너 폴더)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
