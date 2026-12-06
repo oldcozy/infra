@@ -44,6 +44,14 @@ jobs:
           else
             echo "laptop/watchdog/tests/busy_count_test.sh 없음 → 건너뜀"
           fi
+      # monitor 담당의 시험(가짜 docker, 앱 컨테이너 다시 띄우기 app-up.sh). 파일이 들어오기 전에는 건너뛴다
+      - name: app-up.sh 시험
+        run: |
+          if [ -f laptop/watchdog/tests/app_up_test.sh ]; then
+            sh laptop/watchdog/tests/app_up_test.sh
+          else
+            echo "laptop/watchdog/tests/app_up_test.sh 없음 → 건너뜀"
+          fi
 
   oci-retry:
     name: OCI 재시도 시험
