@@ -81,6 +81,9 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [ ] 실제: GitHub 설정·`INFRA_READ_TOKEN`·운영 폴더·러너 등록(사용자, RUNNER 12번) → my-gpt 세션이 워크플로 push → 첫 배포.
 - 바깥 공개(Cloudflare 터널·Access)는 하지 않는다(사용자가 나중에). 백업은 틀에 넣지 않았다(의견은 틀 README).
 
+## 손질 (2026-12-06 cicd, **실제 GitHub Actions 확인은 아직**)
+- [x] Node 20 경고: `checkout@v4`·`setup-python@v5`·`setup-node@v4` → 모두 `@v7`(node24, 자체 러너는 v2.327.1 이상 필요)로, infra 워크플로·세 앱 틀 모두. CI `tests`에 `app_up_test.sh` 시험(있으면 돌림, 17개).
+
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
 - RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.
