@@ -19,24 +19,24 @@
   "templating": {
     "list": [
       {
-        "name": "unit",
+        "name": "giB",
         "label": "단위",
         "type": "custom",
         "description": "GiB = 1024 단위(Windows 탐색기의 'GB'와 같은 숫자), GB = 1000 단위(약 7% 크게 나옴)",
-        "query": "GiB : 1073741824,GB : 1000000000",
+        "query": "GB : 0,GiB : 1",
         "current": {
-          "text": "GiB",
-          "value": "1073741824"
+          "text": "GB",
+          "value": "0"
         },
         "options": [
           {
-            "text": "GiB",
-            "value": "1073741824",
+            "text": "GB",
+            "value": "0",
             "selected": true
           },
           {
-            "text": "GB",
-            "value": "1000000000",
+            "text": "GiB",
+            "value": "1",
             "selected": false
           }
         ],
@@ -674,7 +674,7 @@
     },
     {
       "type": "timeseries",
-      "title": "메모리 (${unit:text})",
+      "title": "메모리",
       "description": "12-01 기준 남은 메모리 3.0~3.3GB. 커밋이 한도에 닿으면 '가상 메모리 부족'(11-21 장애).",
       "id": 11,
       "datasource": {
@@ -693,7 +693,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "남은 메모리(사용 가능)",
           "refId": "A"
         },
@@ -702,7 +702,16 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_memory_physical_total_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "남은 메모리(사용 가능)",
+          "refId": "A_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_memory_physical_total_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "전체",
           "refId": "B"
         },
@@ -711,7 +720,16 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_memory_committed_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(windows_memory_physical_total_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "전체",
+          "refId": "B_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_memory_committed_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "커밋",
           "refId": "C"
         },
@@ -720,9 +738,27 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_memory_commit_limit_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(windows_memory_committed_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "커밋",
+          "refId": "C_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_memory_commit_limit_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "커밋 한도",
           "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_memory_commit_limit_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "커밋 한도",
+          "refId": "D_GB"
         }
       ],
       "fieldConfig": {
@@ -737,11 +773,60 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "none",
+          "unit": "bytes",
           "min": 0,
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -877,7 +962,7 @@
     },
     {
       "type": "stat",
-      "title": "남은 메모리 (${unit:text})",
+      "title": "남은 메모리",
       "description": "",
       "id": 14,
       "datasource": {
@@ -896,9 +981,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_memory_available_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "",
+          "refId": "A_GB"
         }
       ],
       "fieldConfig": {
@@ -916,18 +1010,31 @@
               },
               {
                 "color": "orange",
-                "value": 1.4
+                "value": 1500000000.0
               },
               {
                 "color": "green",
-                "value": 2.3
+                "value": 2500000000.0
               }
             ]
           },
-          "unit": "none",
+          "unit": "bytes",
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -946,7 +1053,7 @@
     },
     {
       "type": "stat",
-      "title": "C: 남은 공간 (${unit:text})",
+      "title": "C: 남은 공간",
       "description": "",
       "id": 15,
       "datasource": {
@@ -965,9 +1072,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(windows_logical_disk_free_bytes{job=\"laptop\",volume=\"C:\"}) / $unit",
+          "expr": "(windows_logical_disk_free_bytes{job=\"laptop\",volume=\"C:\"}) and on() (vector(1) == $giB)",
           "legendFormat": "",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(windows_logical_disk_free_bytes{job=\"laptop\",volume=\"C:\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "",
+          "refId": "A_GB"
         }
       ],
       "fieldConfig": {
@@ -985,18 +1101,31 @@
               },
               {
                 "color": "orange",
-                "value": 9.3
+                "value": 10000000000.0
               },
               {
                 "color": "green",
-                "value": 27.9
+                "value": 30000000000.0
               }
             ]
           },
-          "unit": "none",
+          "unit": "bytes",
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -1452,7 +1581,7 @@
     },
     {
       "type": "stat",
-      "title": "디스크 남은 공간 (${unit:text})",
+      "title": "디스크 남은 공간",
       "description": "dir(안 되면 WSL df)로 잰 남은 공간. windows_exporter 없이도 남는다. 기준: C 15GB, D 30GB(config.cmd)",
       "id": 26,
       "datasource": {
@@ -1471,9 +1600,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "{{volume}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "{{volume}}",
+          "refId": "A_GB"
         }
       ],
       "fieldConfig": {
@@ -1491,18 +1629,31 @@
               },
               {
                 "color": "orange",
-                "value": 15.0
+                "value": 16106127360
               },
               {
                 "color": "green",
-                "value": 30.0
+                "value": 32212254720
               }
             ]
           },
-          "unit": "none",
+          "unit": "bytes",
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -1814,7 +1965,7 @@
     },
     {
       "type": "timeseries",
-      "title": "디스크 남은 공간 추이 (${unit:text})",
+      "title": "디스크 남은 공간 추이",
       "description": "",
       "id": 31,
       "datasource": {
@@ -1833,9 +1984,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) / $unit",
+          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
           "legendFormat": "{{volume}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_disk_free_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "{{volume}}",
+          "refId": "A_GB"
         }
       ],
       "fieldConfig": {
@@ -1850,10 +2010,23 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "none",
+          "unit": "bytes",
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
