@@ -72,6 +72,34 @@
         "step": "60s",
         "titleFormat": "WSL 다시 켬",
         "textFormat": ""
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "green",
+        "name": "배포",
+        "expr": "sum by (app, result) (changes(infra_deploy_total{job=\"laptop\",result!=\"failure\"}[1m])) > 0",
+        "step": "60s",
+        "titleFormat": "배포 {{app}} {{result}}",
+        "tagKeys": "app,result",
+        "textFormat": ""
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "name": "배포 실패",
+        "expr": "sum by (app) (changes(infra_deploy_total{job=\"laptop\",result=\"failure\"}[1m])) > 0",
+        "step": "60s",
+        "titleFormat": "배포 실패 {{app}}",
+        "tagKeys": "app",
+        "textFormat": ""
       }
     ]
   },
@@ -556,7 +584,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(time() - windows_textfile_mtime_seconds{job=\"laptop\"}) / 60",
+          "expr": "(time() - windows_textfile_mtime_seconds{job=\"laptop\",file!~\"deploy-.*\"}) / 60",
           "legendFormat": "{{file}}",
           "refId": "A"
         }
@@ -604,6 +632,338 @@
       }
     },
     {
+      "id": 38,
+      "type": "table",
+      "title": "마지막 배포",
+      "description": "앱마다 마지막 배포(GitHub Actions → 노트북 러너 deploy.sh, infra는 infra-sync.sh) 결과.\n- 결과: 성공 = 새 커밋을 반영함, 바꿀 것 없음 = 확인만 하고 끝(정상), 실패 = 멈춤\n- 서버 바뀜: 실패인데 '아니오'면 바꾸기 전에 멈춰 서버는 그대로\n- 마지막 반영: 실제로 새 커밋을 반영하고 성공한 마지막 시각\n기록이 아직 없으면(배포 전) 줄이 없다. CI(시험) 실패는 GitHub 메일로 본다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "max by (app) (infra_deploy_last_timestamp_seconds{job=\"laptop\"}) * 1000",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "max by (app) (infra_deploy_last_success{job=\"laptop\"}) + max by (app) (infra_deploy_last_changed{job=\"laptop\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "max by (app) (infra_deploy_last_duration_seconds{job=\"laptop\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "D",
+          "expr": "max by (app, commit) (infra_deploy_info{job=\"laptop\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "E",
+          "expr": "max by (app) (infra_deploy_last_changed{job=\"laptop\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "F",
+          "expr": "max by (app) (infra_deploy_last_success_timestamp_seconds{job=\"laptop\"}) * 1000",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "G",
+          "expr": "sum by (app) (increase(infra_deploy_total{job=\"laptop\",result=\"failure\"}[7d]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": "__auto"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #D": true
+            },
+            "indexByName": {
+              "app": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "commit": 3,
+              "Value #C": 4,
+              "Value #E": 5,
+              "Value #F": 6,
+              "Value #G": 7
+            },
+            "renameByName": {
+              "app": "앱",
+              "Value #A": "마지막 배포",
+              "Value #B": "결과",
+              "commit": "커밋",
+              "Value #C": "걸린 시간",
+              "Value #E": "서버 바뀜",
+              "Value #F": "마지막 반영",
+              "Value #G": "실패(7일)"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "앱"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ruda": {
+                        "text": "루다",
+                        "index": 0
+                      },
+                      "sseobom": {
+                        "text": "써봄",
+                        "index": 1
+                      },
+                      "mygpt": {
+                        "text": "My GPT",
+                        "index": 2
+                      },
+                      "infra": {
+                        "text": "infra",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "마지막 배포"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "마지막 반영"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "결과"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "실패",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "바꿀 것 없음",
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "2": {
+                        "text": "성공",
+                        "color": "green",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "걸린 시간"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "서버 바뀜"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "아니오",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "예",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "실패(7일)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "앱",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "type": "row",
       "title": "노트북 자원",
       "id": 9,
@@ -612,7 +972,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 15
       },
       "panels": []
     },
@@ -629,7 +989,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 10
+        "y": 16
       },
       "targets": [
         {
@@ -685,7 +1045,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 10
+        "y": 16
       },
       "targets": [
         {
@@ -853,7 +1213,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 16
       },
       "targets": [
         {
@@ -909,7 +1269,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 18
+        "y": 24
       },
       "targets": [
         {
@@ -973,7 +1333,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 18
+        "y": 24
       },
       "targets": [
         {
@@ -1064,7 +1424,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 18
+        "y": 24
       },
       "targets": [
         {
@@ -1151,7 +1511,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 28
       },
       "panels": []
     },
@@ -1168,7 +1528,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 29
       },
       "targets": [
         {
@@ -1223,7 +1583,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 29
       },
       "targets": [
         {
@@ -1287,7 +1647,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 37
       },
       "targets": [
         {
@@ -1342,7 +1702,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 31
+        "y": 37
       },
       "targets": [
         {
@@ -1391,7 +1751,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 45
       },
       "panels": []
     },
@@ -1408,7 +1768,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 40
+        "y": 46
       },
       "targets": [
         {
@@ -1462,7 +1822,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 40
+        "y": 46
       },
       "targets": [
         {
@@ -1516,7 +1876,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 40
+        "y": 46
       },
       "targets": [
         {
@@ -1575,7 +1935,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 48
+        "y": 54
       },
       "panels": []
     },
@@ -1592,7 +1952,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 49
+        "y": 55
       },
       "targets": [
         {
@@ -1683,7 +2043,7 @@
         "h": 4,
         "w": 5,
         "x": 6,
-        "y": 49
+        "y": 55
       },
       "targets": [
         {
@@ -1767,7 +2127,7 @@
         "h": 4,
         "w": 4,
         "x": 11,
-        "y": 49
+        "y": 55
       },
       "targets": [
         {
@@ -1846,7 +2206,7 @@
         "h": 4,
         "w": 4,
         "x": 15,
-        "y": 49
+        "y": 55
       },
       "targets": [
         {
@@ -1913,7 +2273,7 @@
         "h": 4,
         "w": 5,
         "x": 19,
-        "y": 49
+        "y": 55
       },
       "targets": [
         {
@@ -1976,7 +2336,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 53
+        "y": 59
       },
       "targets": [
         {
@@ -2053,7 +2413,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 53
+        "y": 59
       },
       "targets": [
         {
@@ -2133,7 +2493,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 53
+        "y": 59
       },
       "targets": [
         {
@@ -2213,7 +2573,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 61
+        "y": 67
       },
       "targets": [
         {
@@ -2266,7 +2626,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 61
+        "y": 67
       },
       "targets": [
         {
@@ -2319,7 +2679,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 61
+        "y": 67
       },
       "targets": [
         {
