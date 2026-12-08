@@ -1,6 +1,7 @@
 # 감시 서버(OCI Always Free, Ampere A1 = arm64). 순서는 monitor/SETUP.md.
 # - 세 이미지 모두 arm64 판이 있는 것으로 확인(2026-12-01, Docker Hub). latest는 쓰지 않는다.
 # - 공개 포트 없음: 모든 포트는 127.0.0.1에만 연다. 그라파나는 `tailscale serve`로 Tailscale 안에서만 본다.
+# - 작은 무료 서버(E2.1.Micro, 1GB)에서는 docker-compose.micro.yml 을 겹쳐 쓴다(.env 의 COMPOSE_FILE).
 # - 관리자 비밀번호는 같은 폴더 .env(커밋 안 함)의 GRAFANA_ADMIN_PASSWORD.
 name: monitor
 

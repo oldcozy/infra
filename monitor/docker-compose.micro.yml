@@ -1,0 +1,36 @@
+# 작은 무료 서버(VM.Standard.E2.1.Micro: AMD x86, 1/8 OCPU, 메모리 1GB)용 덮어쓰기.
+# docker-compose.yml(ARM 2 OCPU/12GB 기준) 위에 겹쳐서 메모리 한도·보관 기간만 줄인다.
+#
+# 쓰는 법: monitor/.env 에 아래 한 줄을 넣으면 `docker compose ...` 명령이 두 파일을 함께 읽는다.
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.micro.yml
+# ARM 서버로 옮기면 .env 에서 그 줄만 지운다(이 파일은 그대로 둬도 안 읽힘).
+#
+# 왜 파일을 따로 두나: 서비스·이미지·포트·설정 파일(prometheus.yml·blackbox.yml·대시보드)은
+# 두 서버가 똑같아야 옮길 때 헷갈리지 않는다. 다른 것은 "얼마나 쓰게 하나"뿐이라 그것만 여기 둔다.
+# 이미지 세 개는 amd64·arm64 둘 다 있음(2026-12-08 `docker manifest inspect`로 확인).
+#
+# 메모리 어림은 monitor/SETUP.md "작은 서버(1GB) 메모리 어림". 스왑 파일(2GB)을 먼저 만든다(SETUP M2).
+
+services:
+  prometheus:
+    # command 는 덮어쓰면 통째로 바뀐다. 아래 목록이 Micro 에서 쓰는 전부다.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d   # 임시 서버라 짧게(압축 작업도 가벼워지고, 옮길 데이터도 작다)
+      - --storage.tsdb.retention.size=4GB
+      - --query.max-concurrency=4           # 동시에 도는 조회 수(기본 20). 대시보드 한 화면이면 충분
+      - --web.enable-lifecycle
+    # Prometheus 3 은 이 한도의 90%를 Go 메모리 목표(GOMEMLIMIT)로 저절로 잡는다.
+    mem_limit: 300m
+
+  blackbox:
+    mem_limit: 64m
+
+  grafana:
+    environment:
+      GOMEMLIMIT: 250MiB                    # 한도(320MB)에 닿기 전에 Go가 먼저 메모리를 치우게
+      GF_UNIFIED_ALERTING_ENABLED: "false"  # 알림은 아직 없음(채널 나중에). ARM에서 알림을 만들 때 켠다
+      GF_PLUGINS_PREINSTALL_DISABLED: "true" # 기본으로 깔리는 추가 플러그인 안 받음(대시보드는 기본 패널만 씀)
+      GF_LOG_LEVEL: warn
+    mem_limit: 320m

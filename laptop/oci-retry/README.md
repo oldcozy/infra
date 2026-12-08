@@ -71,6 +71,7 @@ wsl -d Ubuntu --exec sh -c "tail -n 2 ~/.local/state/infra-oci/retry.log; grep -
 - 만든 API 키를 없애려면 콘솔 같은 화면에서 지우고, WSL에서 `rm -r ~/.oci`.
 
 ## 알아 둘 것
+- 작은 서버(E2.1.Micro)를 먼저 쓰는 동안(2026-12-08 결정)에도 이 타이머는 **그대로** 둔다. Micro는 사용자가 콘솔에서 `infra-monitor-micro`라는 이름으로 만든다(`monitor/SETUP.md` M0). 이름이 `infra-monitor`면 이 스크립트가 "이미 있음"으로 멈추니 겹치지 않게 한다. A1 한도 계산은 A1 모양만 세므로 Micro가 있어도 바뀌지 않는다.
 - `wsl --shutdown`(watchdog)이나 재부팅 뒤에도 타이머는 WSL이 켜지면 2분 뒤부터 다시 돈다.
 - 무료 한도 근거: Oracle 문서 "Always Free Resources"(2026-12-02 확인) — A1은 월 1,500 OCPU시간·9,000GB시간 = 2 OCPU/12GB, 홈 지역에서만.
 - 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 14개 통과(2026-12-03. CI에서도 돈다).
