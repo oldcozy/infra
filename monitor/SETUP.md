@@ -87,15 +87,22 @@ docker compose config | grep -E 'mem_limit|retention'
 
 나중에 설정이 바뀌면: 회사 PC에서 `git pull` 뒤 위 `scp` 줄만 다시(서버의 `.env`는 덮이지 않는다. 회사 PC 쪽에 `.env`가 없으니까). 그다음 서버에서 아래 "바꾼 설정 반영"의 `docker compose up -d` 줄부터.
 
-### M6. 올리기·그라파나 열기 (서버)
+### M6. 올리기·그라파나 열기 (서버 + Cloudflare)
+그라파나는 `monitor.oldcozy.com`(Cloudflare 터널 `monitor-oci` + Access "허용 2명", 세션 1개월)으로 본다(2026-12-08 결정). `tailscale serve`는 쓰지 않는다.
+1. (Cloudflare, 처음 한 번) 터널 `monitor-oci` 만들기 → 토큰을 서버 `.env`의 `CLOUDFLARE_TUNNEL_TOKEN=`에 사용자가 넣는다(`COMPOSE_PROFILES=tunnel`, `GRAFANA_ROOT_URL=https://monitor.oldcozy.com/`도). 토큰 넣기 한 줄:
+```
+cd ~/infra/monitor && read -rsp '터널 토큰: ' t && echo && t=${t##* } && grep -v '^CLOUDFLARE_TUNNEL_TOKEN=' .env > .env.t && printf 'CLOUDFLARE_TUNNEL_TOKEN=%s
+' "$t" >> .env.t && mv .env.t .env && chmod 600 .env && unset t && grep -c '^CLOUDFLARE_TUNNEL_TOKEN=eyJ' .env
+```
+2. 서버에서:
 ```
 cd ~/infra/monitor
 docker compose up -d
-docker compose ps
-sudo tailscale serve --bg 3000
-tailscale serve status
+docker compose ps          # blackbox·prometheus·grafana·cloudflared
+docker compose logs cloudflared | grep Registered
 ```
-그라파나는 1/8 OCPU라 처음 켜질 때 1~2분 걸릴 수 있다. `tailscale serve status`에 나온 주소(`https://oci-monitor-micro.<내 tailnet>.ts.net`)를 `.env`의 `GRAFANA_ROOT_URL=`에 넣고 `docker compose up -d` 한 번 더(안 넣어도 화면은 열림).
+3. (Cloudflare) **Access 앱을 먼저**: `monitor` → `monitor.oldcozy.com`, 정책 "허용 2명", 세션 1 month. **그다음** 터널 경로: `monitor.oldcozy.com` → `http://grafana:3000`(DNS는 저절로). 순서를 바꾸면 잠깐 그라파나 로그인 화면이 Access 없이 열린다.
+4. 확인: `curl -s -o /dev/null -w "%{http_code}" https://monitor.oldcozy.com/` → `302`(Access 로그인으로). 그라파나는 1/8 OCPU라 처음 켜질 때 몇 분 걸릴 수 있다.
 
 ### M7. 노트북 연결 (노트북 관리자 cmd, 아직 안 했으면)
 Prometheus는 노트북 `100.118.184.104:9182`를 가져온다. 노트북 쪽은 `laptop/README.md` **2절**(windows_exporter 설치·방화벽)을 한 번 하면 된다. 방화벽은 Tailscale 대역 전체(100.64.0.0/10)를 허용하므로 Micro·ARM 어느 쪽이든 따로 고칠 것이 없다.

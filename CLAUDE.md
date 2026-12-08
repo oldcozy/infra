@@ -9,7 +9,7 @@
 - CI/CD는 앱마다 따로 만들지 않는다. **배포 방식·러너·watchdog은 infra 한 곳**에서 관리하고, 앱 저장소에는 infra가 만든 틀로 워크플로 파일과 앱 전용 설정만 넣는다(각 앱 메인 세션이 넣는다).
 - 감시는 **OCI 무료 등급(Always Free) ARM 서버**에 Grafana + Prometheus + Blackbox를 Docker로 직접 올린다. **크레딧이 드는 자원은 만들지 않는다.**
 - 노트북 ↔ OCI는 **Tailscale**(노트북은 이미 가입: `desktop-fmb81i0`, 100.118.184.104). Prometheus가 노트북에서 가져온다(pull). 노트북 쪽은 인터넷에 문을 열지 않는다.
-- 그라파나 화면은 처음에는 Tailscale 안에서만 본다. 알림 채널은 나중에 정한다.
+- 그라파나 화면은 `monitor.oldcozy.com`(감시 서버의 Cloudflare 터널 `monitor-oci` + Access "허용 2명", 세션 1개월)으로 본다(2026-12-08 사용자 결정, 루다·써봄·My GPT와 같은 방식). Tailscale은 감시 서버 ↔ 노트북 수집 길로만 쓴다. 알림 채널은 나중에 정한다.
 - infra 저장소는 **비공개(private)** 다. 앱 저장소(`import-auto`)는 행사 신청 때문에 잠시 공개일 수 있다. 어느 쪽이든 자체 러너가 남의 코드를 돌리지 않게 한다: 배포 워크플로는 `push`(main)와 `workflow_dispatch`만, `pull_request`·`pull_request_target`에는 자체 러너를 쓰지 않는다. 비밀값은 워크플로 로그에 찍지 않는다.
 
 ## 지킬 것

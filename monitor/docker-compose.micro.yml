@@ -37,3 +37,6 @@ services:
       # 320MB 한도 안에서 스왑만 돌다가 10분 넘게 안 켜졌다. 대시보드는 prometheus만 쓰므로 나머지를 끈다.
       GF_PLUGINS_DISABLE_PLUGINS: cloudwatch,elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
     mem_limit: 320m
+
+  cloudflared:
+    mem_limit: 64m

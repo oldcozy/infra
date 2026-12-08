@@ -45,18 +45,32 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
-      # tailscale serve 주소(예: https://oci-monitor.xxxx.ts.net/). 비워 두면 기본값.
+      # 바깥 주소(https://monitor.oldcozy.com/). 비워 두면 기본값.
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "127.0.0.1:3000:3000"   # tailscale serve가 이 주소를 Tailscale 안에 https로 내보낸다
+      - "127.0.0.1:3000:3000"   # 서버 안에서 확인용. 바깥은 cloudflared가 grafana:3000으로 직접 붙는다
     mem_limit: 512m
     restart: unless-stopped
     depends_on:
       - prometheus
+
+  # 그라파나를 monitor.oldcozy.com(Cloudflare Access 뒤)으로 내보낸다(2026-12-08 사용자 결정, 루다·써봄·My GPT와 같은 방식).
+  # 터널 `monitor-oci`의 공개 주소 monitor.oldcozy.com → http://grafana:3000. 토큰은 .env(커밋 안 함).
+  # .env 에 COMPOSE_PROFILES=tunnel 과 CLOUDFLARE_TUNNEL_TOKEN 을 넣어야 뜬다.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.2
+    profiles: ["tunnel"]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    mem_limit: 128m
+    restart: unless-stopped
+    depends_on:
+      - grafana
 
 volumes:
   prometheus-data:
