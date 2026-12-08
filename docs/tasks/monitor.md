@@ -48,6 +48,12 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [ ] My GPT 남은 것: 바깥 주소가 정해지면 `monitor/prometheus.yml`의 Blackbox 대상에 넣기. 코덱스 로그인 풀림·한도 소진은 health에 없어 지금은 못 봄(앱이 숫자 줄로 알려 주면 넣음).
 - [ ] 위 보강은 이 PC 시험만 했다. 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝 "실제 노트북에서 확인").
 - [ ] 아직: 연결기 자동 조치(PID 죽음·안 붙음·겹침 정리)는 며칠 숫자를 본 뒤 사용자 승인으로. 앱 쪽 연결 상태 주소(`RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`)가 생기면 `config.cmd`에 채움. Aside 자동 켜기는 숨김 실행에서 창이 보이게 뜨는지 노트북에서 본 뒤 켬.
+- [x] 작은 무료 서버(E2.1.Micro, 1GB)에 먼저 올릴 준비(2026-12-08, 사용자 "2번" 결정: ARM 시도는 그대로, PAYG 보류).
+  - `monitor/docker-compose.micro.yml`: 덮어쓰기 파일. Prometheus 300MB·보관 15일/4GB·동시 조회 4, Grafana 320MB(GOMEMLIMIT 250MiB, 알림·추가 플러그인 끔, 로그 warn), Blackbox 64MB. 켜기는 `.env`의 `COMPOSE_FILE=docker-compose.yml:docker-compose.micro.yml` 한 줄(`.env.example`에 주석으로). `prometheus.yml`·`blackbox.yml`·대시보드는 ARM과 같은 파일(수집 간격도 그대로: 시계열 수천 개라 간격보다 개수가 메모리를 정함).
+  - 이미지 세 개 amd64·arm64 둘 다 있음(12-08 `docker manifest inspect`). `docker compose config`(WSL, compose v5.7.1) 기본·Micro 둘 다 통과, `.env`의 `COMPOSE_FILE`로 두 파일이 읽히는 것도 확인.
+  - 서버 만들기: **사용자가 OCI 콘솔에서 직접**(이름 `infra-monitor-micro`, x86 Ubuntu 24.04, 기존 VCN·공용 서브넷, `infra-monitor.pub`, 부트 기본 크기). 이유: 한 번만 하는 일이고 Micro는 A1보다 자리가 잘 나며(어림), 노트북에서 돌고 있는 ARM 타이머 스크립트를 건드리지 않는다. 콘솔에서도 며칠 "Out of capacity"면 `oci-retry`에 Micro 한 번 만들기를 넣는 안을 다시 본다. 이름이 `infra-monitor`면 ARM 타이머가 "이미 있음"으로 멈추니 겹치지 않게(`laptop/oci-retry/README.md`에 적음).
+  - `monitor/SETUP.md` "작은 서버(Micro)로 먼저 올리기" M0~M8(만들기·스왑 2GB·Docker·Tailscale `oci-monitor-micro`·회사 PC에서 `scp`로 `monitor` 폴더 복사(서버에 GitHub 토큰 안 둠)·올리기·노트북 연결·메모리 보기), 메모리 어림 표(합계 약 520~790MB, 어림), "ARM으로 옮기기"(데이터는 버리기 권함, 옮기는 명령도 적음, Micro 종료 때 부트 볼륨 영구 삭제).
+- [ ] Micro 실제로 만들고 올리기(사용자, SETUP M0~M8). 올린 뒤 `docker stats --no-stream`·`free -m` 숫자로 메모리 어림을 실제 값으로 바꾸고 한도를 다시 본다.
 - [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
 
 ## 끝났다고 볼 증거
