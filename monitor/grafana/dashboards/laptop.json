@@ -850,7 +850,7 @@
     {
       "type": "stat",
       "title": "남은 메모리",
-      "description": "",
+      "description": "같은 값을 두 단위로 보여 준다: GiB(1024 단위, Windows 탐색기의 \"GB\"와 같은 숫자)와 GB(1000 단위, 약 7% 크게 나옴).",
       "id": 14,
       "datasource": {
         "type": "prometheus",
@@ -869,8 +869,17 @@
             "uid": "prometheus"
           },
           "expr": "windows_memory_available_bytes{job=\"laptop\"}",
-          "legendFormat": "",
+          "legendFormat": "GiB(Windows 표기)",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "windows_memory_available_bytes{job=\"laptop\"}",
+          "legendFormat": "GB(1000 단위)",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -898,7 +907,20 @@
           },
           "unit": "bytes"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -910,7 +932,7 @@
         },
         "colorMode": "background",
         "graphMode": "none",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "justifyMode": "auto",
         "orientation": "auto"
       }
@@ -918,7 +940,7 @@
     {
       "type": "stat",
       "title": "C: 남은 공간",
-      "description": "",
+      "description": "같은 값을 두 단위로 보여 준다: GiB(1024 단위, Windows 탐색기의 \"GB\"와 같은 숫자)와 GB(1000 단위, 약 7% 크게 나옴).",
       "id": 15,
       "datasource": {
         "type": "prometheus",
@@ -937,8 +959,17 @@
             "uid": "prometheus"
           },
           "expr": "windows_logical_disk_free_bytes{job=\"laptop\",volume=\"C:\"}",
-          "legendFormat": "",
+          "legendFormat": "GiB(Windows 표기)",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "windows_logical_disk_free_bytes{job=\"laptop\",volume=\"C:\"}",
+          "legendFormat": "GB(1000 단위)",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -966,7 +997,20 @@
           },
           "unit": "bytes"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -978,7 +1022,7 @@
         },
         "colorMode": "background",
         "graphMode": "none",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "justifyMode": "auto",
         "orientation": "auto"
       }
@@ -1423,7 +1467,7 @@
     {
       "type": "stat",
       "title": "디스크 남은 공간",
-      "description": "dir(안 되면 WSL df)로 잰 남은 공간. windows_exporter 없이도 남는다. 기준: C 15GB, D 30GB(config.cmd)",
+      "description": "dir(안 되면 WSL df)로 잰 남은 공간. windows_exporter 없이도 남는다. 기준: C 15GB, D 30GB(config.cmd) 같은 값을 두 단위로 보여 준다: GiB(1024 단위, Windows 탐색기의 \"GB\"와 같은 숫자)와 GB(1000 단위, 약 7% 크게 나옴).",
       "id": 26,
       "datasource": {
         "type": "prometheus",
@@ -1442,8 +1486,17 @@
             "uid": "prometheus"
           },
           "expr": "laptop_disk_free_bytes{job=\"laptop\"}",
-          "legendFormat": "{{volume}}",
+          "legendFormat": "{{volume}} GiB(Windows 표기)",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_disk_free_bytes{job=\"laptop\"}",
+          "legendFormat": "{{volume}} GB(1000 단위)",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -1471,7 +1524,20 @@
           },
           "unit": "bytes"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
