@@ -79,9 +79,10 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 3. watchdog 기록(`%LOCALAPPDATA%\infra-watchdog\watchdog.log`): 루다 확인 주소를 Tailscale 먼저로 바꾼 뒤(`651034f`, 12-03 Deploy #9 반영) 끊김 줄이 줄었는지.
 4. 루다 연결기 새 주소 순서로 작업이 안 끊기는지(루다 세션).
 기다림:
-5. OCI: 노트북 타이머가 5분마다 2/12·1/6 시도(간격 90초). 사용자가 보류. 12-08 13:27까지 자리 없음(2/12·1/6 모두)(확인 명령은 `laptop/oci-retry/README.md`). "만들어짐"이 나오면 `monitor/SETUP.md`(monitor 담당). 오래 걸리면 E2.1.Micro(1GB)에 가볍게 먼저 올리는 안을 다시 정함. 12-03 후기 조사: 도쿄 성공 사례는 PAYG 전환을 같이 한 1건뿐. 12-05~06에 `문제: ... Failed to resolve iaas.ap-tokyo-1.oraclecloud.com`(WSL 안 이름 찾기 실패)이 3번 있었으나 다음 회차에는 정상으로 돌아옴. 12-06 14:04 뒤로는 없음(12-08 확인). 자주 나면 WSL DNS를 본다.
+5. OCI: 노트북 타이머가 5분마다 2/12·1/6 시도(간격 90초). 사용자가 보류. 12-08 13:27까지 자리 없음(2/12·1/6 모두)(확인 명령은 `laptop/oci-retry/README.md`). "만들어짐"이 나오면 `monitor/SETUP.md`(monitor 담당). 오래 걸리면 E2.1.Micro(1GB)에 가볍게 먼저 올리는 안을 다시 정함. 12-03 후기 조사: 도쿄 성공 사례는 PAYG 전환을 같이 한 1건뿐. 12-05~06에 `문제: ... Failed to resolve iaas.ap-tokyo-1.oraclecloud.com`(WSL 안 이름 찾기 실패)이 3번 있었으나 다음 회차에는 정상으로 돌아옴. 12-06 14:04 뒤로는 없음(12-08 확인). 자주 나면 WSL DNS를 본다. **12-08 사용자 결정: ARM 시도는 그대로 두고 E2.1.Micro(1GB, 무료)에 감시를 먼저 올림** → monitor Orca 작업자에게 1GB용 설정·SETUP·만들기 방법 제안을 맡김(브랜치 `oldcozy/monitor`, 결과 기다리는 중). 서버 만들기·콘솔 로그인·Tailscale 키는 사용자.
 나중:
 6. 알림 채널 정하기(로그인 풀림·디스크 부족 등).
+   - 로그 모으기(Loki + 노트북 수집기 Alloy 등)는 ARM 서버(24GB)가 잡힌 뒤에 넣을지 정함(12-08 사용자). Micro 1GB에는 넣지 않음. 그때까지 로그는 노트북에서 `docker compose logs`로 봄.
 7. watchdog 자동 조치: Aside 꺼짐 다시 켜기, 연결기 겹침 정리(사용자 승인 뒤, monitor). 참고: 이 노트북에서 `schtasks /run /tn "import-auto 연결기"`는 SUCCESS인데 아무것도 안 떴다.
 8. My GPT: DB 백업, 코덱스 로그인 상태 주소, 진행 중 대화 수(배포가 대화 안 끊게) — my-gpt 세션에 부탁. 바깥 주소 Blackbox 감시는 OCI 뒤.
 9. 노트북 정리: `D:\wsl-backup`(31GB) 삭제(사용자 승인), 옛 Docker 이미지 정리.
