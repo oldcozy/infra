@@ -84,6 +84,18 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 ## 손질 (2026-12-06 cicd, **실제 GitHub Actions 확인은 아직**)
 - [x] Node 20 경고: `checkout@v4`·`setup-python@v5`·`setup-node@v4` → 모두 `@v7`(node24, 자체 러너는 v2.327.1 이상 필요)로, infra 워크플로·세 앱 틀 모두. CI `tests`에 `app_up_test.sh` 시험(있으면 돌림, 17개).
 
+## 배포 결과를 그라파나에 (2026-12-08 cicd, 사용자 결정 "A안", **실제 노트북·그라파나 확인은 아직**)
+앱별 "마지막 배포 시각·성공/실패·걸린 시간·커밋"을 노트북 textfile(windows_exporter) → OCI Prometheus → 그라파나로 본다.
+- [x] `ci-cd/deploy-metrics.sh`(공통): 끝날 때 `C:\ProgramData\infra-metrics\deploy-<앱>.prom`(ruda·sseobom·mygpt·infra)에
+  `infra_deploy_last_timestamp_seconds`·`_last_success`·`_last_changed`·`_last_duration_seconds`·`_last_success_timestamp_seconds`·
+  `infra_deploy_info{commit}`·`infra_deploy_total{result=success|skipped|failure}`. 지표 표와 이유는 `ci-cd/RUNNER.md` 13번.
+- [x] `deploy.sh`·`infra-sync.sh`: 끝(trap)에서 기록(성공·건너뜀·실패·취소). 기록 실패는 경고만. DRY_RUN·설정 오류(exit 2)는 안 남김.
+- [x] 앱별 파일로 정한 근거: windows_exporter 0.32.1 textfile은 같은 이름은 여러 파일에서 모으고, 같은 시계열(이름+라벨 값)만 겹치면 버림.
+  HELP는 파일마다 다르면 지표가 버려지므로 쓰지 않는다.
+- [x] 시험: `deploy_test.sh` 40번(9개) → 전체 110, `infra_sync_test.sh` 21번(6개) → 전체 60. 앱 워크플로 틀은 안 바꿈(이미 `ci-cd` 폴더째 받음).
+- [ ] 메인: 대시보드에 "마지막 배포" 칸·세로선, "기록이 몇 분 전 것인지" 칸에서 `deploy-*.prom` 빼기.
+- [ ] 실제: infra `main` 반영 뒤 첫 배포에서 노트북 `type C:\ProgramData\infra-metrics\deploy-ruda.prom`, 그라파나에서 보이는지.
+
 ## 끝났다고 볼 증거
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
 - RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.

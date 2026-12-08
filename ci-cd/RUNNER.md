@@ -513,3 +513,75 @@ wsl -d Ubuntu -u root --exec systemd-run --uid=young --pipe --wait sh -c "PATH=$
   → 12-4~12-7 러너 등록 → Actions → Deploy → Run workflow에서 `dry_run` 체크 → 초록이면 `dry_run` 없이 다시 Run.
 - 실패했을 때·손 배포·백업 의견: `ci-cd/templates/my-gpt/README.md`.
 - 멈추기·지우기는 8번과 같다(폴더만 `mygpt`).
+
+## 13. 배포 기록이 그라파나로 간다 (2026-12-08, **실제 노트북·그라파나 확인은 아직**)
+
+`deploy.sh`(루다·써봄·My GPT)와 `infra-sync.sh`(infra)는 끝날 때마다(성공·건너뜀·실패·취소 모두) 결과를 노트북
+textfile 폴더 `C:\ProgramData\infra-metrics`(WSL `/mnt/c/ProgramData/infra-metrics`)에 앱마다 파일 하나로 남긴다.
+windows_exporter(9182)가 읽고 → OCI Prometheus가 Tailscale로 가져가 → 그라파나에 보인다. 공통 코드는 `ci-cd/deploy-metrics.sh`.
+사용자가 따로 할 일은 없다(infra가 `main`에 합쳐지면 다음 배포부터 생긴다. 앱 저장소 워크플로는 그대로).
+
+| 파일 | 쓰는 것 | app 라벨 |
+|---|---|---|
+| `deploy-ruda.prom` | 루다 Deploy(`deploy.sh`) | `ruda` |
+| `deploy-sseobom.prom` | 써봄 Deploy | `sseobom` |
+| `deploy-mygpt.prom` | My GPT Deploy | `mygpt` |
+| `deploy-infra.prom` | infra Deploy(`infra-sync.sh`) | `infra` |
+
+app 라벨은 워크플로의 `APP_NAME`이고 `inside.prom`의 `laptop_inside_up{app=...}`과 같은 이름이다.
+
+| 지표 | 뜻 |
+|---|---|
+| `infra_deploy_last_timestamp_seconds{app}` | 마지막 실행이 끝난 시각(유닉스 초). 결과와 상관없이 |
+| `infra_deploy_last_success{app}` | 1 = 끝까지 성공(success·skipped), 0 = 실패·취소 |
+| `infra_deploy_last_changed{app}` | 1 = 이번 실행이 서버를 바꾸기 시작함(받기·빌드·연결기 재시작), 0 = 안 바꿈. 실패인데 0이면 서버는 그대로 |
+| `infra_deploy_last_duration_seconds{app}` | 마지막 실행에 걸린 초(다른 앱 배포·진행 중 작업을 기다린 시간 포함 = Actions에서 보이는 시간) |
+| `infra_deploy_last_success_timestamp_seconds{app}` | 마지막으로 **실제로 바꾸고** 성공(result=success)한 시각. 한 번도 없으면 줄 없음 |
+| `infra_deploy_info{app,commit}` | 늘 1. `commit` = 끝났을 때 운영 폴더 HEAD 앞 7자리(커밋 번호만, 브랜치·메시지는 넣지 않음) |
+| `infra_deploy_total{app,result}` | 누적 횟수(counter). `result` = `success` · `skipped` · `failure` |
+
+- **success**: 받기·빌드·연결기 재시작 중 하나라도 했고 끝까지 성공. **skipped**: 새 커밋도, 지난번에 못 끝낸 일도 없어서
+  확인(health)만 하고 성공(다시 돌리기·같은 커밋 두 번 등. infra는 이미 반영됨·더 옛 커밋이 늦게 온 경우).
+  **failure**: 실패·취소. 건너뜀을 성공(1)으로 세는 이유: 서버가 받을 커밋 그대로이고 health도 OK라 빨간불을 켤 일이 아니다.
+- **DRY_RUN은 남기지 않는다**(미리 보기가 배포로 보이지 않게). 설정이 비어 시작도 못 한 실행(exit 2)도 남기지 않는다(Actions 실패 메일로 본다).
+- 누적 횟수는 따로 저장하지 않고 직전 파일의 값을 읽어 1 더한다. 파일을 지우면 0부터 다시 센다(Prometheus `increase()`가 처리).
+- **기록을 못 남겨도 배포는 실패하지 않는다**: 폴더가 없거나 못 쓰면 `::warning::배포 기록 폴더가 없거나 못 써요` 한 줄만.
+  폴더는 스크립트가 만들지 않는다(`laptop/install-exporter.cmd`가 Users 쓰기 권한과 함께 만든다).
+- 쓰는 법: 같은 폴더에 `deploy-<앱>.prom.tmp`로 다 쓴 뒤 `mv`로 바꿔 끼운다(수집기는 `*.prom`만 읽어 반쯤 쓴 파일을 안 읽는다).
+  UTF-8(내용은 영문·숫자뿐), BOM 없음, LF. 그 순간 수집기가 파일을 열고 있어 실패하면 1초 간격으로 3번까지 다시.
+- 경로 바꾸기: `DEPLOY_METRICS_DIR`(빈 값이면 끔). 시험은 임시 폴더를 쓴다.
+
+**왜 앱마다 파일을 따로 두는가** (windows_exporter 0.32.1 소스 `internal/collector/textfile/textfile.go`의 `Collect`):
+여러 `.prom`에 같은 지표 **이름**이 있으면 그대로 모아서 내보낸다. 같은 이름에 **라벨 값까지 같은** 줄(같은 시계열)이 두 파일에
+있을 때만 뒤 파일의 그 줄을 버리고 오류를 낸다. 앱별 파일은 app 라벨이 달라 겹칠 일이 없고, 배포끼리 잠금 없이 자기 파일만 바꾼다.
+그리고 **HELP 줄을 쓰지 않는다**: 같은 이름인데 HELP 글자가 파일마다 다르면 Prometheus 클라이언트(client_golang 1.25
+`registry.go` "has help ... but should have")가 그 지표를 버린다(windows_exporter는 `ContinueOnError`라 나머지는 나옴).
+스크립트를 고쳐 HELP를 바꾸면 다른 앱 파일은 다음 배포까지 옛 글자라 어긋나므로, 아예 안 쓰면 수집기가 같은 기본 글자를 붙여 늘 맞는다.
+같은 까닭에 TYPE(`gauge`·`counter`)과 라벨 이름도 바꾸지 않는다.
+
+노트북에서 확인(cmd):
+```
+type C:\ProgramData\infra-metrics\deploy-ruda.prom
+curl.exe -s http://127.0.0.1:9182/metrics | findstr "infra_deploy_last_success infra_deploy_info"
+```
+예시(`deploy-ruda.prom`, 성공 한 번 뒤):
+```
+# TYPE infra_deploy_last_timestamp_seconds gauge
+infra_deploy_last_timestamp_seconds{app="ruda"} 1796712634
+# TYPE infra_deploy_last_success gauge
+infra_deploy_last_success{app="ruda"} 1
+# TYPE infra_deploy_last_changed gauge
+infra_deploy_last_changed{app="ruda"} 1
+# TYPE infra_deploy_last_duration_seconds gauge
+infra_deploy_last_duration_seconds{app="ruda"} 212
+# TYPE infra_deploy_last_success_timestamp_seconds gauge
+infra_deploy_last_success_timestamp_seconds{app="ruda"} 1796712634
+# TYPE infra_deploy_info gauge
+infra_deploy_info{app="ruda",commit="dfc122a"} 1
+# TYPE infra_deploy_total counter
+infra_deploy_total{app="ruda",result="success"} 1
+infra_deploy_total{app="ruda",result="skipped"} 0
+infra_deploy_total{app="ruda",result="failure"} 0
+```
+- 이 파일들은 배포 때만 새로 쓰인다. 그라파나 "기록이 몇 분 전 것인지"(`windows_textfile_mtime_seconds`)에는 오래된 것처럼
+  보이므로 그 칸은 `file!~"deploy-.*"`로 빼야 한다(대시보드는 메인이 고친다).
