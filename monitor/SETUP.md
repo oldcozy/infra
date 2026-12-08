@@ -243,7 +243,7 @@ curl -s 'http://127.0.0.1:9090/api/v1/query?query=probe_success' | grep -o '"ins
 # 노트북(노트북 쪽 설치 뒤): windows_exporter 와 textfile
 curl -s http://100.118.184.104:9182/metrics | grep -E '^windows_exporter_build_info|^laptop_inside_up|^laptop_watchdog_wsl_restarts_total'
 ```
-Tailscale에 들어 있는 PC에서 브라우저로 `https://oci-monitor.<내 tailnet>.ts.net` → `admin` / 넣은 비밀번호 → 대시보드 **서버 노트북**.
+브라우저로 `https://monitor.oldcozy.com` → Cloudflare 메일 인증 → `admin` / 넣은 비밀번호 → 대시보드 **서버**.
 
 ## 바꾼 설정 반영
 ```

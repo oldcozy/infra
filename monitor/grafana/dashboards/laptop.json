@@ -1,7 +1,7 @@
 {
   "uid": "laptop-overview",
-  "title": "서버 노트북",
-  "description": "루다·써봄이 도는 서버 노트북 감시(infra/monitor)",
+  "title": "서버",
+  "description": "루다·써봄·My GPT가 도는 서버 노트북 감시(infra/monitor)",
   "tags": [
     "infra",
     "laptop"

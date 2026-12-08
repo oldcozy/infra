@@ -1,7 +1,7 @@
 apiVersion: 1
 providers:
   - name: infra
-    folder: 서버 노트북
+    folder: ""   # 폴더 없이 맨 위(Dashboards)에 바로. 대시보드 이름은 "서버"(2026-12-08)
     type: file
     disableDeletion: true
     allowUiUpdates: false   # 화면에서 고친 것은 저장되지 않는다. 바꾸려면 grafana/dashboards/*.json을 고쳐 커밋
