@@ -13,7 +13,7 @@
   "schemaVersion": 39,
   "version": 3,
   "time": {
-    "from": "now-24h",
+    "from": "now-15m",
     "to": "now"
   },
   "templating": {
