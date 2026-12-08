@@ -29,6 +29,7 @@ scrape_configs:
       - targets:
           - https://ruda.oldcozy.com/
           - https://sseobom.oldcozy.com/
+          - https://mygpt.oldcozy.com/
     relabel_configs: &blackbox_relabel
       - source_labels: [__address__]
         target_label: __param_target

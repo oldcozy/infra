@@ -144,7 +144,7 @@
     {
       "type": "stat",
       "title": "안쪽 확인 (Windows → 앱, 연결기가 쓰는 길)",
-      "description": "노트북 Windows에서 1분마다 앱 health를 부른 결과. 루다는 127.0.0.1:8100, 써봄은 Tailscale 주소(100.118.184.104:8000)와 127.0.0.1:8000 둘 중 하나라도 200이면 1(watchdog과 같은 기준). 길별 결과는 아래 '안쪽 살아 있음'.",
+      "description": "노트북 Windows에서 1분마다 앱 health를 부른 결과(watchdog과 같은 기준). 루다(8100)·써봄(8000)은 Tailscale 주소(100.118.184.104)를 먼저, 안 되면 127.0.0.1 — 둘 중 하나라도 200이면 1. My GPT(8200)는 127.0.0.1만. 길별 결과는 아래 '안쪽 살아 있음'.",
       "id": 3,
       "datasource": {
         "type": "prometheus",
@@ -223,7 +223,7 @@
     {
       "type": "stat",
       "title": "바깥 주소 (Blackbox)",
-      "description": "OCI에서 바깥 주소를 부른 결과. / 는 Access 때문에 302, ruda 정적 파일은 200이 정상.",
+      "description": "OCI에서 바깥 주소를 부른 결과. 루다·써봄·My GPT의 / 는 Access 때문에 302, 루다 정적 파일(manifest·아이콘)은 200이 정상.",
       "id": 4,
       "datasource": {
         "type": "prometheus",
@@ -302,7 +302,7 @@
     {
       "type": "stat",
       "title": "WSL 다시 켬 (보는 기간)",
-      "description": "watchdog이 wsl --shutdown 후 다시 켠 횟수(화면 위 기간 동안). 써봄·루다가 함께 끊겼던 횟수와 같다.",
+      "description": "watchdog이 wsl --shutdown 후 다시 켠 횟수(화면 위 기간 동안). 루다·써봄·My GPT가 함께 끊겼던 횟수와 같다.",
       "id": 5,
       "datasource": {
         "type": "prometheus",
@@ -1054,7 +1054,7 @@
     {
       "type": "timeseries",
       "title": "안쪽 살아 있음 (앱별 + 길별)",
-      "description": "앱별 줄(이름 포트)은 주소 중 하나라도 200이면 1. 길별 줄(main = 첫째 주소, alt = 둘째 주소)은 그 주소 하나의 결과. 써봄 alt(127.0.0.1:8000)는 Aside가 일하는 동안 0이 될 수 있고, main이 1이면 정상이다.",
+      "description": "앱별 줄(이름 포트)은 주소 중 하나라도 200이면 1. 길별 줄(main = 첫째 주소, alt = 둘째 주소)은 그 주소 하나의 결과. 루다·써봄의 alt(127.0.0.1)는 WSL 중계(virtioproxy) 때문에 가끔 0이 될 수 있고, main이 1이면 정상이다. My GPT는 main(127.0.0.1)만.",
       "id": 18,
       "datasource": {
         "type": "prometheus",
@@ -1173,7 +1173,7 @@
     {
       "type": "timeseries",
       "title": "바깥 상태코드",
-      "description": "302(/) · 200(정적 파일)이 정상. 0은 연결 실패, 5xx는 터널 뒤가 죽음(530/502 등).",
+      "description": "302(루다·써봄·My GPT의 /) · 200(루다 정적 파일)이 정상. 0은 연결 실패, 5xx는 터널 뒤가 죽음(530/502 등).",
       "id": 20,
       "datasource": {
         "type": "prometheus",
@@ -1239,7 +1239,7 @@
     {
       "type": "timeseries",
       "title": "연속 실패(분)",
-      "description": "health가 연속 실패한 분. 3분 → 컨테이너 다시 띄움, 12분 → (진행 중 작업 없으면) WSL 다시 켬.",
+      "description": "health가 연속 실패한 분. 루다·써봄: 3분 → 컨테이너 다시 띄움, 12분 → (진행 중 작업 없으면) WSL 다시 켬. My GPT: 컨테이너만 다시 띄우고 WSL은 끄지 않는다.",
       "id": 22,
       "datasource": {
         "type": "prometheus",
@@ -2153,85 +2153,6 @@
           "mode": "multi",
           "sort": "none"
         }
-      }
-    },
-    {
-      "type": "stat",
-      "title": "My GPT 설치됨",
-      "description": "노트북에 My GPT 운영 폴더(D:\\prod\\my-gpt)가 있는지. 없으면 확인하지 않는다. 설치되면 위의 안쪽 확인·watchdog 그래프에 mygpt 줄이 저절로 생긴다. My GPT가 안 될 때는 그 컨테이너만 다시 띄우고 WSL은 끄지 않는다. 코덱스 로그인 풀림·한도 소진은 여기 안 나타난다.",
-      "id": 37,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 69
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "laptop_app_installed{job=\"laptop\"}",
-          "legendFormat": "{{app}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "아직 없음",
-                  "color": "blue",
-                  "index": 0
-                },
-                "1": {
-                  "text": "설치됨",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "justifyMode": "auto",
-        "orientation": "auto"
       }
     }
   ]
