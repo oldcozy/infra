@@ -33,4 +33,7 @@ services:
       GF_UNIFIED_ALERTING_ENABLED: "false"  # 알림은 아직 없음(채널 나중에). ARM에서 알림을 만들 때 켠다
       GF_PLUGINS_PREINSTALL_DISABLED: "true" # 기본으로 깔리는 추가 플러그인 안 받음(대시보드는 기본 패널만 씀)
       GF_LOG_LEVEL: warn
+      # 2026-12-08 실제 Micro: 그라파나가 함께 든 데이터 소스 플러그인 13개를 각각 따로 띄워(프로세스 13개)
+      # 320MB 한도 안에서 스왑만 돌다가 10분 넘게 안 켜졌다. 대시보드는 prometheus만 쓰므로 나머지를 끈다.
+      GF_PLUGINS_DISABLE_PLUGINS: cloudwatch,elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
     mem_limit: 320m
