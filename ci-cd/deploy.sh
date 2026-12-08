@@ -66,6 +66,11 @@
 #   AGENT_POLL_SEC          새 PID를 보는 간격(초). 기본 5
 #   DEPLOY_FLAG          배포 중 표시 파일. 기본 /mnt/c/ProgramData/infra-deploy/deploying (빈 값이면 안 만듦)
 #   DEPLOY_FLAG_TOUCH_SEC 표시 파일 시각을 새로 고치는 간격(초). 기본 60
+#   DEPLOY_METRICS_DIR   배포 결과를 남길 windows_exporter textfile 폴더. 기본 /mnt/c/ProgramData/infra-metrics.
+#                        빈 값이면 안 남김. 파일·지표는 deploy-metrics.sh 머리말(앱마다 deploy-<APP_NAME>.prom)
+#
+# 배포 기록(그라파나): 설정 확인을 지난 실행은 끝날 때(성공·건너뜀·실패·취소 모두, trap) 결과·걸린 시간·커밋을
+#   DEPLOY_METRICS_DIR/deploy-<APP_NAME>.prom에 남긴다. 못 남겨도 경고만 하고 배포 결과는 바꾸지 않는다. DRY_RUN은 안 남김.
 #
 # 배포 중 표시(watchdog과의 약속, laptop/watchdog/README.md "배포(cicd)와의 약속"):
 #   실제로 바꾸기 시작할 때(받기 직전) DEPLOY_FLAG를 만들고(앱 이름·시각·PID), 끝나거나 실패·취소돼도(trap) 지운다.
@@ -187,6 +192,14 @@ warn() { printf '::warning::%s\n' "$*"; WARNINGS=$((WARNINGS + 1)); }
 fail() { printf '::error::%s\n' "$*"; exit 1; }
 WARNINGS=0
 is_dry() { [ "$DRY_RUN" = 1 ]; }
+# 배포 기록(그라파나). 파일이 없으면(옛 사본) 기록만 안 하고 배포는 그대로
+METRICS_CHANGED=0
+if [ -f "$SCRIPT_DIR/deploy-metrics.sh" ]; then
+  # shellcheck source=ci-cd/deploy-metrics.sh
+  . "$SCRIPT_DIR/deploy-metrics.sh"
+else
+  metrics_begin() { :; }; metrics_finish() { :; }
+fi
 # 실행(드라이런이면 찍기만)
 run() { if is_dry; then say "(dry-run) $*"; else "$@"; fi; }
 g() { "$DEPLOY_GIT" "$@"; }
@@ -216,7 +229,9 @@ flag_off() {
   if [ -n "$FLAG_TOUCHER" ]; then kill "$FLAG_TOUCHER" 2>/dev/null || true; FLAG_TOUCHER=""; fi
   if [ "$FLAG_MADE" = 1 ]; then rm -f "$DEPLOY_FLAG" 2>/dev/null || true; FLAG_MADE=0; fi
 }
-on_exit() { rc=$?; flag_off; exit "$rc"; }
+# 끝날 때 운영 폴더 HEAD(배포 기록용. 못 읽으면 빈 값)
+head_for_metrics() { (cd "$APP_DIR" 2>/dev/null && g rev-parse -q --verify HEAD 2>/dev/null) || true; }
+on_exit() { rc=$?; flag_off; metrics_finish "$rc" "$(head_for_metrics)" || true; exit "$rc"; }
 trap on_exit EXIT
 # dash는 신호로 끝날 때 EXIT trap을 안 부른다 → 신호를 exit로 바꿔 on_exit가 돌게(GitHub 취소 = INT/TERM)
 trap 'exit 129' HUP
@@ -229,6 +244,9 @@ if [ -z "${WSL_INTEROP:-}" ]; then
   sock=$(ls -t /run/WSL/*_interop 2>/dev/null | head -n 1 || true)
   [ -n "$sock" ] && export WSL_INTEROP="$sock"
 fi
+
+# 여기부터는 끝날 때(성공·건너뜀·실패·취소) 그라파나용 기록을 남긴다(다른 배포를 기다리다 실패한 것도)
+metrics_begin "$APP_NAME"
 
 # 같은 노트북의 두 앱(루다·써봄) 배포가 겹치지 않게(GitHub concurrency는 저장소 안에서만 막는다).
 # 빌드 두 개가 동시에 돌면 램 12GB 노트북이 버겁다.
@@ -413,6 +431,7 @@ elif [ -n "$PRE_CMD" ] && [ "$NO_PRE" = 1 ] && [ "$pending" = 1 ]; then
   say "받기 전 준비 건너뜀(NO_PRE)"
 fi
 if [ "$same" = 0 ]; then
+  is_dry || METRICS_CHANGED=1
   run g merge -q --ff-only "$new"
   if ! is_dry; then
     after=$(g status --porcelain --untracked-files=no)
@@ -424,7 +443,7 @@ fi
 if [ "$do_setup" = 1 ]; then
   say "== 빌드·실행: $SETUP_CMD"
   if is_dry; then say "(dry-run) sh -c \"$SETUP_CMD\""
-  else sh -c "$SETUP_CMD" || fail "빌드·실행 명령이 실패했어요(위 출력 확인)"; fi
+  else METRICS_CHANGED=1; sh -c "$SETUP_CMD" || fail "빌드·실행 명령이 실패했어요(위 출력 확인)"; fi
 else
   say "빌드·실행 건너뜀"
 fi
@@ -570,6 +589,7 @@ if [ "$do_agent" = 1 ]; then
     say "(dry-run) schtasks.exe /Run /TN \"$AGENT_TASK\""
     agent_result="dry-run"
   else
+    METRICS_CHANGED=1
     pidfile=$(agent_pidfile_path)
     old_pid=$(read_pid "$pidfile")
     [ -n "$AGENT_PIDFILE" ] && say "PID 파일: ${pidfile:-경로를 못 풂($AGENT_PIDFILE)}, 지금 PID: ${old_pid:-없음}"
