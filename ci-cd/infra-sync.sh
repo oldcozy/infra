@@ -48,6 +48,10 @@
 #   QUIET_WAIT_MAX_SEC   그 순간을 기다릴 최대 초. 기본 150. 넘으면 경고하고 그대로 받는다
 #                        (감시 작업이 꺼져 있으면 파일이 안 바뀐다. 그때는 겹칠 일도 없다)
 #   QUIET_POLL_SEC       기본 2
+#   DEPLOY_METRICS_DIR   반영 결과를 남길 windows_exporter textfile 폴더(deploy.sh와 같음). 기본 /mnt/c/ProgramData/infra-metrics.
+#                        빈 값이면 안 남김. 끝날 때(성공·건너뜀·실패·취소) deploy-infra.prom(app="infra")에 남긴다.
+#                        지표는 deploy-metrics.sh 머리말. 못 남겨도 경고만. DRY_RUN은 안 남김.
+#                        skipped = 이미 반영됨이거나 받을 커밋이 더 옛 것이라 아무것도 안 바꿈
 #   LOCK_FILE            이 스크립트끼리 겹치지 않게. 기본 /tmp/oldcozy-infra-sync.lock
 #                        앱 배포 잠금(/tmp/oldcozy-laptop-deploy.lock)은 일부러 안 쓴다: 앱 배포는 자기 러너 폴더에 받은
 #                        infra 사본을 쓰고 D:\prod\infra는 읽지 않아 겹쳐도 탈이 없다. 같이 쓰면 이 몇 초짜리 일이
@@ -140,12 +144,22 @@ pause_off() {
     say "멈춤 표시 지움"
   fi
 }
-on_exit() { rc=$?; pause_off; exit "$rc"; }
+# 배포 기록(그라파나, app="infra"). 파일이 없으면 기록만 안 함
+METRICS_CHANGED=0
+if [ -f "$SCRIPT_DIR/deploy-metrics.sh" ]; then
+  # shellcheck source=ci-cd/deploy-metrics.sh
+  . "$SCRIPT_DIR/deploy-metrics.sh"
+else
+  metrics_begin() { :; }; metrics_finish() { :; }
+fi
+head_for_metrics() { pg rev-parse -q --verify HEAD 2>/dev/null | tr -d '\r' || true; }
+on_exit() { rc=$?; pause_off; metrics_finish "$rc" "$(head_for_metrics)" || true; exit "$rc"; }
 trap on_exit EXIT
 # dash는 신호로 끝날 때 EXIT trap을 안 부른다 → 신호를 exit로 바꿔 on_exit가 돌게(GitHub 취소 = INT/TERM)
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+metrics_begin infra
 
 # 요약(실행 기록 + GitHub 실행 요약). summary <제목 옆 한 줄> — 나머지는 전역 변수로
 write_summary() {
@@ -353,11 +367,13 @@ if [ "$mode" = ff ]; then
     || fail "받은 저장소에서 가져오지 못했어요(git fetch). 운영 폴더는 그대로예요."
   got=$(pg rev-parse --verify -q "$IN_REF^{commit}" | tr -d '\r' || true)
   [ "$got" = "$target" ] || fail "가져온 커밋($(short "${got:-없음}"))이 받을 커밋($(short "$target"))과 달라요. 운영 폴더는 그대로예요."
+  METRICS_CHANGED=1   # 여기부터 운영 폴더를 바꾼다(실패해도 '바꾸다 실패'로 기록)
   pg merge -q --ff-only "$target" \
     || fail "빨리 감기에 실패했어요(위 출력 확인: 커밋 안 된 파일과 겹치면 git이 멈춰요). 운영 폴더는 그대로예요."
   pg update-ref -d "$IN_REF" 2>/dev/null || true
 else
   pg cat-file -e "$target^{commit}" 2>/dev/null || fail "운영 폴더에 되돌릴 커밋 $(short "$target")이 없어요"
+  METRICS_CHANGED=1
   pg reset -q --keep "$target" || fail "되돌리기에 실패했어요(git reset --keep). 위 출력 확인."
 fi
 now=$(pg rev-parse HEAD | tr -d '\r')

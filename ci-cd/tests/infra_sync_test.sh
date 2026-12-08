@@ -7,6 +7,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 SYNC="$HERE/infra-sync.sh"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+# 반영 기록(그라파나 .prom)은 시험 폴더에(이 PC·노트북의 C:\ProgramData\infra-metrics를 건드리지 않게). 21에서 따로 본다
+export DEPLOY_METRICS_DIR="$T/dm"; mkdir -p "$DEPLOY_METRICS_DIR"
 PASS=0; FAILN=0
 ok()  { PASS=$((PASS + 1)); echo "  ✓ $*"; }
 bad() { FAILN=$((FAILN + 1)); echo "  ✗ $*"; }
@@ -213,6 +215,33 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$T/pause/paused" ] && break; sleep 0.5; 
 [ -e "$T/pause/paused" ] && ok "기다리는 동안 멈춤 표시 있음" || { bad "멈춤 표시가 안 생김"; cat "$T/out20"; }
 kill -TERM "$pid" 2>/dev/null; wait "$pid"; rc=$?
 [ $rc -ne 0 ] && [ ! -e "$T/pause/paused" ] && [ "$(head_prod)" = "$c10" ] && ok "취소: exit $rc, 표시 지움, HEAD 그대로" || { bad "rc=$rc"; cat "$T/out20"; }
+echo "21. 반영 기록(그라파나 deploy-infra.prom): 취소·성공·건너뜀·실패·dry-run·폴더 없음"
+PF="$DEPLOY_METRICS_DIR/deploy-infra.prom"
+m() { awk -v p="$1" 'index($0, p " ") == 1 { print substr($0, length(p) + 2); exit }' "$PF" 2>/dev/null; }
+L='app="infra"'
+[ "$(m "infra_deploy_last_success{$L}")" = 0 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 0 ] && [ "$(m "infra_deploy_info{$L,commit=\"$(printf %.7s "$c10")\"}")" = 1 ] \
+  && ok "20의 취소 → failure, changed 0(바꾸기 전), 커밋은 그대로 $(printf %.7s "$c10")" || { bad "취소 기록 이상"; cat "$PF"; }
+base_env; rm -f "$PF"; src_at "$c12"
+LIVE_PATHS_REGEX='' sh "$SYNC" > "$T/out21a" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c12" ] && [ "$(m "infra_deploy_last_success{$L}")" = 1 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 1 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] && [ "$(m "infra_deploy_info{$L,commit=\"$(printf %.7s "$c12")\"}")" = 1 ] \
+  && [ -n "$(m "infra_deploy_last_success_timestamp_seconds{$L}")" ] && ! grep -q '^# HELP' "$PF" && [ ! -e "$PF.tmp" ] \
+  && ok "성공 → success 1, changed 1, 커밋 $(printf %.7s "$c12")" || { bad "rc=$rc"; cat "$T/out21a"; cat "$PF"; }
+sh "$SYNC" > "$T/out21b" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(m "infra_deploy_last_success{$L}")" = 1 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 0 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"skipped\"}")" = 1 ] && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] \
+  && ok "같은 커밋 다시 → skipped" || { bad "rc=$rc"; cat "$T/out21b"; cat "$PF"; }
+c13=$(commit docs/a.md 'doc v7'); src_at "$c13"; echo local >> "$T/prod/docs/a.md"
+sh "$SYNC" > "$T/out21c" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(m "infra_deploy_last_success{$L}")" = 0 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 0 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"failure\"}")" = 1 ] && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] \
+  && ok "실패(작업 트리 더러움) → failure, 누적은 이어서" || { bad "rc=$rc"; cat "$T/out21c"; cat "$PF"; }
+git -C "$T/prod" checkout -q -- docs/a.md; before21=$(cat "$PF")
+DRY_RUN=1 sh "$SYNC" > "$T/out21d" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$PF")" = "$before21" ] && grep -q '(dry-run) 배포 기록' "$T/out21d" && ok "dry-run → 기록 안 씀" || { bad "rc=$rc"; cat "$T/out21d"; }
+DEPLOY_METRICS_DIR="$T/no-such-dir" sh "$SYNC" > "$T/out21e" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c13" ] && grep -q '::warning::배포 기록 폴더가 없거나 못 써요' "$T/out21e" \
+  && ok "기록 폴더 없음 → 경고만, 받기는 성공" || { bad "rc=$rc"; cat "$T/out21e"; }
 clean_prod && [ -f "$T/prod/laptop/config.local.cmd" ] && ok "모든 시험 뒤 운영 폴더 작업 트리 깨끗, 로컬 설정 파일 남아 있음" || { bad "작업 트리가 더러움"; git -C "$T/prod" status --short; }
 
 echo

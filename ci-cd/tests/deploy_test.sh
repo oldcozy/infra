@@ -8,6 +8,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 DEPLOY="$HERE/deploy.sh"
 T=$(mktemp -d)
 trap 'kill "$HTTP_PID" 2>/dev/null; rm -rf "$T"' EXIT
+# 배포 기록(그라파나 .prom)은 시험 폴더에(이 PC·노트북의 C:\ProgramData\infra-metrics를 건드리지 않게). 40에서 따로 본다
+export DEPLOY_METRICS_DIR="$T/dm"; mkdir -p "$DEPLOY_METRICS_DIR"
 PASS=0; FAILN=0
 ok()  { PASS=$((PASS + 1)); echo "  ✓ $*"; }
 bad() { FAILN=$((FAILN + 1)); echo "  ✗ $*"; }
@@ -660,6 +662,70 @@ else
   echo "  - python3 yaml이 없어 건너뜀"
 fi
 git -C "$T/prod" remote set-url origin "$T/origin.git"
+
+echo "40. 배포 기록(그라파나 .prom): 성공·건너뜀·실패(바꾼 뒤/바꾸기 전)·dry-run·폴더 없음·끔"
+DM="$T/dm"; PF="$DM/deploy-fake.prom"
+# m <지표 줄 앞부분(라벨까지)>: 그 줄의 값(없으면 빈 값)
+m() { awk -v p="$1" 'index($0, p " ") == 1 { print substr($0, length(p) + 2); exit }' "$PF" 2>/dev/null; }
+L='app="fake"'
+# 형식: 주석(# TYPE) 또는 이름{라벨} 숫자 / BOM·CR 없음 / .tmp 안 남음 / HELP 없음
+prom_ok() {
+  [ -f "$PF" ] && [ "$(head -c 3 "$PF" | od -An -tx1 | tr -d ' ')" != efbbbf ] && ! grep -q "$(printf '\r')" "$PF" \
+    && ! grep -q '^# HELP' "$PF" && [ ! -e "$PF.tmp" ] \
+    && ! grep -Ev '^# TYPE [a-z_]+ (gauge|counter)$|^[a-z_]+\{app="fake"(,[a-z]+="[0-9a-z]+")?\} [0-9]+$' "$PF" | grep -q .
+}
+base_env; unset DEPLOY_SRC_DIR DEPLOY_SRC_REF   # 39(My GPT 틀)가 남긴 값
+rm -f "$PF"; c40a=$(commit backend/app.py x40a)
+DEPLOY_REF=$c40a sh "$DEPLOY" > "$T/out40a" 2>&1; rc=$?
+if [ $rc -eq 0 ] && prom_ok && [ "$(m "infra_deploy_last_success{$L}")" = 1 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 1 ] \
+   && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] && [ "$(m "infra_deploy_total{$L,result=\"skipped\"}")" = 0 ] \
+   && [ "$(m "infra_deploy_total{$L,result=\"failure\"}")" = 0 ] && [ "$(m "infra_deploy_info{$L,commit=\"$(printf %.7s "$c40a")\"}")" = 1 ] \
+   && [ -n "$(m "infra_deploy_last_duration_seconds{$L}")" ] && [ "$(m "infra_deploy_last_success_timestamp_seconds{$L}")" = "$(m "infra_deploy_last_timestamp_seconds{$L}")" ] \
+   && grep -q '배포 기록(그라파나):.*success' "$T/out40a"; then
+  ok "성공: deploy-fake.prom(success 1, changed 1, 커밋 $(printf %.7s "$c40a"), 형식·BOM·.tmp 확인)"
+else bad "rc=$rc"; cat "$T/out40a"; cat "$PF"; fi
+ok_ts=$(m "infra_deploy_last_success_timestamp_seconds{$L}")
+sleep 1
+DEPLOY_REF=$c40a sh "$DEPLOY" > "$T/out40b" 2>&1; rc=$?
+[ $rc -eq 0 ] && prom_ok && [ "$(m "infra_deploy_last_success{$L}")" = 1 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 0 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"skipped\"}")" = 1 ] && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] \
+  && [ "$(m "infra_deploy_last_success_timestamp_seconds{$L}")" = "$ok_ts" ] && [ "$(m "infra_deploy_last_timestamp_seconds{$L}")" -gt "$ok_ts" ] \
+  && ok "같은 커밋 다시 → skipped(성공 1, changed 0), 마지막 '실제 성공' 시각은 그대로" || { bad "rc=$rc"; cat "$T/out40b"; cat "$PF"; }
+c40c=$(commit backend/app.py x40c)
+HEALTH_URLS="http://127.0.0.1:$PORT/api/health|nope" DEPLOY_REF=$c40c sh "$DEPLOY" > "$T/out40c" 2>&1; rc=$?
+[ $rc -ne 0 ] && prom_ok && [ "$(m "infra_deploy_last_success{$L}")" = 0 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 1 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"failure\"}")" = 1 ] && [ "$(m "infra_deploy_total{$L,result=\"success\"}")" = 1 ] \
+  && [ "$(m "infra_deploy_last_success_timestamp_seconds{$L}")" = "$ok_ts" ] && [ "$(m "infra_deploy_info{$L,commit=\"$(printf %.7s "$c40c")\"}")" = 1 ] \
+  && ok "받은 뒤 health 실패 → failure(성공 0, changed 1, 커밋은 받은 것), 배포는 그대로 실패(exit $rc)" || { bad "rc=$rc"; cat "$T/out40c"; cat "$PF"; }
+echo local >> "$T/prod/backend/app.py"; c40d=$(commit backend/app.py x40d)
+DEPLOY_REF=$c40d sh "$DEPLOY" > "$T/out40d" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ "$(m "infra_deploy_last_success{$L}")" = 0 ] && [ "$(m "infra_deploy_last_changed{$L}")" = 0 ] \
+  && [ "$(m "infra_deploy_total{$L,result=\"failure\"}")" = 2 ] \
+  && ok "바꾸기 전에 실패(작업 트리 더러움) → failure, changed 0" || { bad "rc=$rc"; cat "$T/out40d"; cat "$PF"; }
+git -C "$T/prod" checkout -q -- backend/app.py
+before40=$(cat "$PF")
+DRY_RUN=1 DEPLOY_REF=$c40d sh "$DEPLOY" > "$T/out40e" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$PF")" = "$before40" ] && grep -q '(dry-run) 배포 기록(그라파나)은 쓰지 않아요' "$T/out40e" \
+  && ok "dry-run → 기록 안 씀(파일 그대로)" || { bad "rc=$rc"; cat "$T/out40e"; }
+DEPLOY_METRICS_DIR="$T/no-such-dir" DEPLOY_REF=$c40d sh "$DEPLOY" > "$T/out40f" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(head_prod)" = "$c40d" ] && grep -q '::warning::배포 기록 폴더가 없거나 못 써요' "$T/out40f" && [ ! -e "$T/no-such-dir" ] \
+  && ok "기록 폴더 없음 → 경고 한 줄, 배포는 성공(폴더를 만들지 않음)" || { bad "rc=$rc"; cat "$T/out40f"; }
+c40g=$(commit backend/app.py x40g)
+if [ "$(id -u)" != 0 ]; then
+  chmod 555 "$DM"
+  DEPLOY_REF=$c40g sh "$DEPLOY" > "$T/out40g" 2>&1; rc=$?
+  chmod 755 "$DM"
+  [ $rc -eq 0 ] && [ "$(head_prod)" = "$c40g" ] && grep -q '::warning::배포 기록' "$T/out40g" \
+    && ok "기록 폴더에 못 씀 → 경고만, 배포는 성공" || { bad "rc=$rc"; cat "$T/out40g"; }
+else
+  echo "  - root라 쓰기 권한 시험은 건너뜀"
+fi
+c40h=$(commit backend/app.py x40h); before40=$(cat "$PF")
+DEPLOY_METRICS_DIR='' DEPLOY_REF=$c40h sh "$DEPLOY" > "$T/out40h" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$PF")" = "$before40" ] && ! grep -q '배포 기록' "$T/out40h" \
+  && ok "DEPLOY_METRICS_DIR='' → 기록 끔(경고도 없음)" || { bad "rc=$rc"; cat "$T/out40h"; }
+[ -z "$(find "$DM" -type f ! -name 'deploy-*.prom')" ] && ok "기록 폴더에는 deploy-<앱>.prom만(.tmp 안 남음): $(cd "$DM" && echo *)" || { bad "남은 파일"; ls -la "$DM"; }
+
 [ -z "$(git -C "$T/prod" status --porcelain)" ] && ok "모든 시험 뒤 운영 폴더 작업 트리 깨끗(기록은 .git 안)" || { bad "작업 트리가 더러움"; git -C "$T/prod" status --short; }
 
 echo
