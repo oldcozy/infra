@@ -61,6 +61,15 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [ ] cicd와 약속한 배포 중 표시 파일·busy-count.sh를 실제 배포 중에 확인(`laptop/watchdog/README.md` 끝).
 - [x] 안쪽 확인 "연결 즉시 끊김(56)"이면 한 번 더(2026-12-10, HANDOFF 5-2): 12-09 기록에서 세 앱이 같은 분에 함께 0(두 길 모두 curl 56·약 0.002초)이 3~10%. `inside-check.cmd`가 첫 바퀴 뒤 1초 안에 받은 56만 모아 1초 한 번 쉬고 주소마다 한 번만(제한 3초) 다시 부른다. 지표 값은 마지막 시도, 새 지표 `laptop_inside_path_retried`. 최악 소요 약 50초(전과 같음). watchdog은 따로 curl을 불러 영향 없음. 시험 3개 더함(빠른 56 → 다시 불러 200, 계속 56 → 두 번까지만, 느린 56 → 안 부름).
 - [ ] 위는 이 PC 시험만(가짜 HTTP 서버가 RST로 끊음). 노트북 반영은 infra main 합치기 → infra-sync로 `D:\prod\infra`(예약 작업이 그 파일을 그대로 부르므로 다시 설치 필요 없음). 며칠 뒤 `laptop_inside_up` 0 비율이 줄었는지, 대시보드에 retried를 넣을지 본다.
+- [x] 12-10 장애 뒤 지표 더하기(배정 `infra-20261210-metrics`, 클라우드 작업자. **실제 노트북 확인 안 함**): 12-10 08:08~08:38 장애(Windows 남은 메모리 0.44GB, WSL DNS 실패, 러너·터널 끊김)를 바로 가리려고.
+  - WSL 안쪽: 새 `laptop/wsl-metrics/wsl-metrics.sh`가 `wsl.prom`을 씀 — `laptop_wsl_mem_total_bytes`·`_mem_available_bytes`·`_swap_used_bytes`(/proc/meminfo), `laptop_container_mem_bytes`·`_mem_limit_bytes{app,container}`(`docker stats --no-stream`, 앱은 compose 운영 폴더 이름으로 가려 ruda·sseobom·mygpt·other), `laptop_wsl_dns_ok`·`_dns_duration_seconds`(github.com, 3초 제한), `laptop_wsl_metrics_timestamp_seconds`.
+  - **새 예약 작업이 아니라 WSL systemd 타이머**(`laptop/wsl-metrics/install.sh`, 1분)로 따로 돈다. 이유: `wsl.exe`·`docker stats`가 굳으면 오래 걸려 watchdog(판단 로직)을 늦출 수 있고, DNS는 WSL 안에서 재야 한다. `oci-retry`와 같은 방식. watchdog 판단 로직(다시 띄우기·WSL 다시 켜기·3분·12분·진행 중 작업)은 안 바꿈. 한 부분이 실패해도 나머지는 쓰고 끝 코드 0.
+  - Windows쪽 VmmemWSL(없으면 vmmem) 메모리 `laptop_wsl_vmmem_bytes`는 기존 `watchdog/agents-memory.ps1`(5분, PowerShell, 실패해도 되는 부분)이 `agents.prom`에 더함(못 찾으면 줄 없음).
+  - OCI ARM 재시도: `oci_retry.py`가 회차마다 `oci-retry.prom`(`laptop_oci_retry_last_result{result}`·`_last_run_timestamp_seconds`·`_runs_total{result}`)을 임시 파일→rename으로 씀. 쓰기 실패는 삼킴, 로그 동작 그대로.
+  - 대시보드 `laptop.json`(uid 그대로, version 4): 새 줄 "WSL 안쪽·컨테이너 메모리·DNS·OCI ARM"(칸 id 40~51, 모두 설명 있음). 기존 "남은 메모리"(id 14)는 0.5GB 미만 빨강·1GB 미만 노랑.
+  - 시험: `laptop/wsl-metrics/tests/wsl_metrics_test.sh` 24개(가짜 docker·getent·meminfo), `test_oci_retry.py` 22개(지표 8개 더함), `test_watchdog.py` StaticTest(대시보드 지표 이름·설명·색 기준, 위 sh 시험을 같이 돌림).
+  - 노트북 반영(메인·사용자): ① infra main 합치기 → infra-sync로 `D:\prod\infra` 갱신(`agents-memory.ps1`·`oci_retry.py`는 이 걸로 저절로 반영. `oci-retry`는 다음 타이머 회차부터). ② 한 번만: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/wsl-metrics/install.sh` → `type C:\ProgramData\infra-metrics\wsl.prom`. ③ `oci-retry` 타이머는 보통 사용자로 도는데 그 사용자가 `/mnt/c/ProgramData/infra-metrics`에 쓸 수 있는지 확인(안 되면 `oci-retry.prom`이 안 생김, `laptop/oci-retry/README.md` "감시 지표"). ④ 감시 서버: 대시보드 `scp -i ~/.ssh/oci-infra.key monitor/grafana/dashboards/laptop.json ubuntu@161.33.153.205:infra/monitor/grafana/dashboards/`(1분 안에 저절로 읽음). Prometheus 설정은 바꿀 것 없음(job laptop이 textfile을 다 가져감).
+  - 아직 모름: WSL 메모리 부족이 12-10 장애의 원인인지는 이 지표가 쌓여야 가릴 수 있음(추정일 뿐). `docker stats`의 한도는 한도를 안 건 컨테이너면 WSL 전체 메모리로 나옴.
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
