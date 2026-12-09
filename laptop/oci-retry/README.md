@@ -76,3 +76,10 @@ wsl -d Ubuntu --exec sh -c "tail -n 2 ~/.local/state/infra-oci/retry.log; grep -
 - 무료 한도 근거: Oracle 문서 "Always Free Resources"(2026-12-02 확인) — A1은 월 1,500 OCPU시간·9,000GB시간 = 2 OCPU/12GB, 홈 지역에서만.
 - 시험(가짜 OCI): `<venv>/bin/python laptop/oci-retry/test_oci_retry.py` → 14개 통과(2026-12-03. CI에서도 돈다).
 - 실제 노트북: 2026-12-02 14:22 사용자가 3·4단계를 돌려 타이머가 걸렸고 첫 시도 기록이 `자리 없음: 2 OCPU / 12GB (AP-TOKYO-1-AD-1)`로 나왔다(WSL 파이썬 3.14, oci 2.193.0). 만들어지는 경우는 아직 못 봤다.
+
+## 감시 지표 (12-10)
+회차가 끝날 때마다 결과를 `/mnt/c/ProgramData/infra-metrics/oci-retry.prom`(textfile, 임시 파일 → rename)에 남긴다. 로그(`retry.log`) 동작은 그대로다.
+- `laptop_oci_retry_last_result{result}`: 마지막 회차 결과 한 줄만 1. 값은 `no_capacity`(자리 없음)·`rate_limited`(429 쉼)·`problem`(사람이 봐야 함)·`created`·`exists`·`retry_later`(네트워크 끊김).
+- `laptop_oci_retry_last_run_timestamp_seconds`: 마지막 회차 끝난 시각. `laptop_oci_retry_runs_total{result}`: 결과별 횟수(`~/.local/state/infra-oci/counts.json`에 이어 셈).
+- 그 폴더가 없거나 쓰기가 안 되면 조용히 건너뛴다(재시도 본래 일에 영향 없음). 폴더 위치는 `OCI_METRICS_DIR`로 바꾼다.
+- 타이머는 WSL 보통 사용자로 돈다. 그 사용자가 `/mnt/c/ProgramData/infra-metrics`에 쓸 수 있는지는 실제 노트북에서 확인해야 한다(안 되면 `oci-retry.prom`이 안 생김): `wsl -d Ubuntu --exec sh -c "touch /mnt/c/ProgramData/infra-metrics/t && rm /mnt/c/ProgramData/infra-metrics/t && echo 쓰기 가능"`.

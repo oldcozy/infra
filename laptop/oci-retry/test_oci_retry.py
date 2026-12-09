@@ -212,6 +212,83 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(fake.launched, [])
 
+    # ---- 감시용 지표(oci-retry.prom) ----
+    def metrics_of(self, fake, env=None):
+        mdir = tempfile.mkdtemp()
+        e = {"OCI_METRICS_DIR": mdir}
+        e.update(env or {})
+        code, log, done, mod = self.run_main(fake, e)
+        path = os.path.join(mdir, "oci-retry.prom")
+        text = None
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        return code, log, text, mdir
+
+    def test_metric_no_capacity(self):
+        code, log, prom, mdir = self.metrics_of(Fake(launch=[service_error(500, "InternalError", "Out of host capacity")]))
+        self.assertEqual(code, 0)
+        self.assertIn('laptop_oci_retry_last_result{result="no_capacity"} 1', prom)
+        self.assertIn('laptop_oci_retry_last_result{result="created"} 0', prom)
+        self.assertIn('laptop_oci_retry_runs_total{result="no_capacity"} 1', prom)
+        self.assertRegex(prom, r"laptop_oci_retry_last_run_timestamp_seconds \d{10}")
+        self.assertFalse(os.path.exists(os.path.join(mdir, "oci-retry.prom.tmp")))  # 임시 파일이 남지 않음
+        self.assertIn("자리 없음", log)  # 기존 로그 동작 그대로
+
+    def test_metric_rate_limited(self):
+        _, _, prom, _ = self.metrics_of(Fake(launch=[service_error(429, "TooManyRequests", "slow down")]))
+        self.assertIn('laptop_oci_retry_last_result{result="rate_limited"} 1', prom)
+
+    def test_metric_created(self):
+        _, _, prom, _ = self.metrics_of(Fake(launch=[obj(id="ocid1.instance.x", lifecycle_state="PROVISIONING")]))
+        self.assertIn('laptop_oci_retry_last_result{result="created"} 1', prom)
+
+    def test_metric_problem(self):
+        _, _, prom, _ = self.metrics_of(Fake(launch=[service_error(401, "NotAuthenticated", "bad key")]))
+        self.assertIn('laptop_oci_retry_last_result{result="problem"} 1', prom)
+
+    def test_metric_existing(self):
+        inst = obj(id="o", display_name="infra-monitor", lifecycle_state="RUNNING",
+                   shape="VM.Standard.A1.Flex", shape_config=obj(ocpus=2))
+        _, _, prom, _ = self.metrics_of(Fake(instances=[inst], launch=[obj(id="x")]))
+        self.assertIn('laptop_oci_retry_last_result{result="exists"} 1', prom)
+
+    def test_metric_counts_add_up_across_runs(self):
+        state = tempfile.mkdtemp()
+        mdir = tempfile.mkdtemp()
+        env = {"OCI_STATE_DIR": state, "OCI_METRICS_DIR": mdir}
+        for _ in range(2):
+            self.run_main_with_state(Fake(launch=[service_error(500, "InternalError", "Out of host capacity")]), env)
+        with open(os.path.join(mdir, "oci-retry.prom"), encoding="utf-8") as f:
+            prom = f.read()
+        self.assertIn('laptop_oci_retry_runs_total{result="no_capacity"} 2', prom)
+
+    def run_main_with_state(self, fake, env):
+        with mock.patch.dict(os.environ, env):
+            sys.modules.pop("oci_retry", None)
+            mod = importlib.import_module("oci_retry")
+        with mock.patch.object(oci.config, "from_file", return_value={"tenancy": "t"}), \
+                mock.patch.object(oci.config, "validate_config"), \
+                mock.patch.object(oci.core, "ComputeClient", return_value=fake), \
+                mock.patch.object(oci.core, "VirtualNetworkClient", return_value=fake), \
+                mock.patch.object(oci.identity, "IdentityClient", return_value=fake), \
+                mock.patch.object(mod.time, "sleep"):
+            return mod.main()
+
+    def test_no_metrics_folder_is_silent(self):
+        code, log, done, mod = self.run_main(Fake(launch=[service_error(500, "InternalError", "Out of host capacity")]),
+                                             {"OCI_METRICS_DIR": "/nonexistent/infra-metrics"})
+        self.assertEqual(code, 0)
+
+    def test_metrics_write_failure_does_not_change_result(self):
+        # 폴더는 있는데 쓸 수 없는 경우(여기서는 os.replace 실패)에도 끝 코드·로그는 그대로
+        mdir = tempfile.mkdtemp()
+        with mock.patch("os.replace", side_effect=OSError("denied")):
+            code, log, done, mod = self.run_main(Fake(launch=[service_error(500, "InternalError", "Out of host capacity")]),
+                                                 {"OCI_METRICS_DIR": mdir})
+        self.assertEqual(code, 0)
+        self.assertIn("자리 없음", log)
+
 
 if __name__ == "__main__":
     unittest.main()

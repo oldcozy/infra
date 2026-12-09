@@ -37,6 +37,11 @@ SUBNET_OCID = os.environ.get("OCI_SUBNET_OCID", "")
 GAP_FIXED = os.environ.get("OCI_GAP_SEC", "")
 GAP_START, GAP_DOWN, GAP_UP, GAP_FLOOR, GAP_CEIL = 60, 10, 20, 5, 200
 
+# 회차마다 결과를 감시용 textfile 지표로 남긴다(WSL에서 Windows 폴더에 씀). 폴더가 없으면 조용히 건너뛴다. 로그 동작은 그대로.
+METRICS_DIR = os.environ.get("OCI_METRICS_DIR", "/mnt/c/ProgramData/infra-metrics")
+RESULTS = ("no_capacity", "rate_limited", "problem", "created", "exists", "retry_later")
+RESULT = {"name": "problem"}  # 이번 회차 결과. 처음에는 문제로 두고, 아래 각 갈래가 바꾼다
+
 LOG_FILE = os.path.join(STATE_DIR, "retry.log")
 DONE_FILE = os.path.join(STATE_DIR, "created")
 
@@ -47,6 +52,53 @@ def log(text):
     os.makedirs(STATE_DIR, exist_ok=True)
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def set_result(name):
+    RESULT["name"] = name
+
+
+def write_metrics():
+    """oci-retry.prom 을 임시 파일 → rename 으로 쓴다. 어떤 실패도 삼킨다(재시도 본래 일에 영향 없게)."""
+    try:
+        if not os.path.isdir(METRICS_DIR):
+            return
+        import json
+        counts_file = os.path.join(STATE_DIR, "counts.json")
+        try:
+            with open(counts_file, encoding="utf-8") as f:
+                counts = json.load(f)
+        except Exception:
+            counts = {}
+        counts = {r: int(counts.get(r, 0)) for r in RESULTS}
+        counts[RESULT["name"]] += 1
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(counts_file, "w", encoding="utf-8") as f:
+                json.dump(counts, f)
+        except Exception:
+            pass
+        lines = [
+            "# HELP laptop_oci_retry_last_result 1 for the result of the last OCI ARM retry run, 0 for the others "
+            "(no_capacity / rate_limited / problem / created / exists / retry_later).",
+            "# TYPE laptop_oci_retry_last_result gauge",
+        ]
+        lines += ['laptop_oci_retry_last_result{result="%s"} %d' % (r, int(r == RESULT["name"])) for r in RESULTS]
+        lines += [
+            "# HELP laptop_oci_retry_last_run_timestamp_seconds When the last OCI ARM retry run finished (unix seconds).",
+            "# TYPE laptop_oci_retry_last_run_timestamp_seconds gauge",
+            "laptop_oci_retry_last_run_timestamp_seconds %d" % int(time.time()),
+            "# HELP laptop_oci_retry_runs_total OCI ARM retry runs by result (counted since the state folder was made).",
+            "# TYPE laptop_oci_retry_runs_total counter",
+        ]
+        lines += ['laptop_oci_retry_runs_total{result="%s"} %d' % (r, counts[r]) for r in RESULTS]
+        final = os.path.join(METRICS_DIR, "oci-retry.prom")
+        tmp = final + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, final)
+    except Exception:
+        pass
 
 
 def parse_sizes(text):
@@ -170,7 +222,7 @@ def mark_done(text):
         f.write(text + "\n")
 
 
-def main():
+def run():
     try:
         import oci
     except ImportError:
@@ -203,6 +255,7 @@ def main():
         existing = find_existing(compute, compartment)
         if existing:
             inst = existing[0]
+            set_result("exists")
             log("이미 있음: %s 상태 %s (%s)" % (NAME, inst.lifecycle_state, inst.id))
             mark_done(inst.id)
             return 0
@@ -216,6 +269,7 @@ def main():
         domains = [ad.name for ad in identity.list_availability_domains(config["tenancy"]).data]
     except oci.exceptions.ServiceError as err:
         if err.status == 429:
+            set_result("rate_limited")
             log("잠시 쉼: 요청이 너무 잦다(429)")
             return 0
         log("문제: 준비 중 OCI 오류 %s %s: %s" % (err.status, err.code, err.message))
@@ -249,6 +303,7 @@ def main():
                 inst = compute.launch_instance(details).data
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
+                    set_result("no_capacity")
                     note = ""
                     if attempts > 1:  # 앞 요청 뒤 gap초 쉬고 보낸 요청이 429 없이 답을 받음
                         nxt = save_gap(gap, gap_bad, limited=False)
@@ -256,6 +311,7 @@ def main():
                     log("자리 없음: %g OCPU / %gGB (%s%s)" % (ocpus, memory, domain.split(":")[-1], note))
                     continue
                 if err.status == 429:
+                    set_result("rate_limited")
                     if attempts > 1:
                         nxt = save_gap(gap, gap_bad, limited=True)
                         log("잠시 쉼: 요청이 너무 잦다(429). 간격 %d초로는 모자람 → 다음 %d초" % (gap, nxt))
@@ -265,9 +321,11 @@ def main():
                 log("문제: 만들기 오류 %s %s: %s" % (err.status, err.code, err.message))
                 return 2
             except Exception as err:  # 네트워크 끊김 등: 다음에 다시
+                set_result("retry_later")
                 log("다음에 다시: %s" % err)
                 return 0
 
+            set_result("created")
             log("만들어짐: %s %g OCPU / %gGB (%s)" % (NAME, ocpus, memory, inst.id))
             mark_done(inst.id)
             try:
@@ -277,6 +335,13 @@ def main():
                 log("주소는 못 읽었다(콘솔에서 확인): %s" % err)
             return 0
     return 0
+
+
+def main():
+    code = run()
+    if not os.path.exists(DONE_FILE) or RESULT["name"] in ("created", "exists"):
+        write_metrics()
+    return code
 
 
 if __name__ == "__main__":
