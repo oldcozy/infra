@@ -7,10 +7,13 @@
 CI(.github/workflows/ci.yml의 "watchdog 시험(Windows)")에서도 돈다. 거기는 영어 Windows라 날짜 꼴·코드페이지가 다르다.
 """
 import http.server
+import io
 import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,6 +37,17 @@ class Health(http.server.BaseHTTPRequestHandler):
     """길(path)마다 정해 둔 상태코드·본문을 돌려준다. 정해 두지 않은 길은 200."""
 
     def do_GET(self):
+        self.server.hits[self.path] = self.server.hits.get(self.path, 0) + 1
+        left = self.server.resets.get(self.path, 0)
+        if left:
+            # 연결을 바로 끊는다(RST) → curl 56. 노트북 Windows→WSL 중계가 가끔 그러는 것을 흉내
+            self.server.resets[self.path] = left - 1
+            time.sleep(self.server.reset_delay)
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.connection.close()
+            self.close_connection = True
+            self.wfile = io.BytesIO()  # 끝난 뒤 flush가 닫힌 소켓에 쓰지 않게
+            return
         status, body = self.server.answers.get(self.path, (200, "ok"))
         data = body.encode()
         self.send_response(status)
@@ -58,6 +72,9 @@ class Box:
         self.pause_flag = self.tmp / "watchdog.pause"
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)
         self.server.answers = {}
+        self.server.resets = {}  # 길 → 앞으로 연결을 바로 끊을 횟수
+        self.server.reset_delay = 0  # 끊기 전에 기다릴 초
+        self.server.hits = {}  # 길 → 불린 횟수
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.base = base
@@ -954,6 +971,54 @@ class InsideCheckTest(Base):
         self.assertEqual(p[f'laptop_inside_path_curl_exit{{app="sseobom",path="alt",target="127.0.0.1:{port}"}}'], "0")
         self.assertEqual(p[f'laptop_inside_path_http_status{{app="sseobom",path="alt",target="127.0.0.1:{port}"}}'], "503")
         self.assertIn(f'laptop_inside_path_duration_seconds{{app="sseobom",path="main",target="127.0.0.1:{port}"}}', p)
+        # 거절(7)·200 아닌 응답(503)은 다시 부르지 않는다
+        self.assertEqual(p['laptop_inside_path_retried{app="ruda",path="main",target="127.0.0.1:9"}'], "0")
+        self.assertEqual(p[f'laptop_inside_path_retried{{app="sseobom",path="alt",target="127.0.0.1:{port}"}}'], "0")
+        self.assertEqual(b.server.hits.get("/sseobom-alt"), 1)
+
+    def t(self, path):
+        return f'{{app="sseobom",path="{path}",target="127.0.0.1:{self.b.server.server_address[1]}"}}'
+
+    def test_fast_reset_is_asked_once_more(self):
+        """12-09: 두 길 모두 56(약 0.002초), 다음 분엔 정상 → 1초 뒤 한 번 더 부르면 가짜 빨간불이 없어진다"""
+        b = self.b
+        b.server.resets["/sseobom-main"] = 1
+        b.server.resets["/sseobom-alt"] = 1
+        b.run("inside-check.cmd")
+        p = b.prom("inside.prom")
+        self.assertEqual(p['laptop_inside_up{app="sseobom",port="8000"}'], "1")
+        for path in ("main", "alt"):
+            self.assertEqual(p["laptop_inside_path_retried" + self.t(path)], "1")
+            self.assertEqual(p["laptop_inside_path_curl_exit" + self.t(path)], "0")  # 마지막 시도 값
+            self.assertEqual(p["laptop_inside_path_up" + self.t(path)], "1")
+        self.assertEqual(b.server.hits["/sseobom-main"], 2)
+        self.assertEqual(b.server.hits["/sseobom-alt"], 2)
+        self.assertEqual(b.server.hits.get("/ruda"), 1)  # 멀쩡한 주소는 한 번만
+
+    def test_reset_again_is_not_asked_a_third_time(self):
+        b = self.b
+        b.server.resets["/sseobom-main"] = 5
+        b.server.resets["/sseobom-alt"] = 5
+        b.run("inside-check.cmd")
+        p = b.prom("inside.prom")
+        self.assertEqual(p['laptop_inside_up{app="sseobom",port="8000"}'], "0")
+        self.assertEqual(p["laptop_inside_path_curl_exit" + self.t("main")], "56")
+        self.assertEqual(p["laptop_inside_path_retried" + self.t("main")], "1")
+        self.assertEqual(b.server.hits["/sseobom-main"], 2)
+        self.assertEqual(b.server.hits["/sseobom-alt"], 2)
+        self.assertEqual(p['laptop_inside_up{app="ruda",port="8100"}'], "1")
+
+    def test_slow_reset_is_not_asked_again(self):
+        """1초 넘게 걸린 56은 중계 깜빡임 모양이 아니고, 다시 부르면 1분을 넘길 수 있어 그대로 둔다"""
+        b = self.b
+        b.server.resets["/sseobom-main"] = 1
+        b.server.reset_delay = 1.5
+        b.run("inside-check.cmd")
+        p = b.prom("inside.prom")
+        self.assertEqual(p["laptop_inside_path_curl_exit" + self.t("main")], "56")
+        self.assertEqual(p["laptop_inside_path_retried" + self.t("main")], "0")
+        self.assertEqual(b.server.hits["/sseobom-main"], 1)
+        self.assertEqual(p['laptop_inside_up{app="sseobom",port="8000"}'], "1")  # 둘째 길은 200
 
 
 class AgentsMemoryTest(Base):

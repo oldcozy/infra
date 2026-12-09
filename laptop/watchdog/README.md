@@ -99,6 +99,7 @@ del C:\ProgramData\infra-deploy\watchdog.pause
   - WSL 안 코드가 `200`이면 앱은 멀쩡하고 Windows→WSL 중계가 잠깐 막힌 것, `000`이면 앱(컨테이너)이 그때 응답을 못 한 것.
   - 두 앱이 같은 초에 같이 실패했으면 노트북·WSL 전체가 잠깐 멈춘 것(메모리·디스크 바쁨)일 가능성이 크다. `memory.log`의 같은 시각 줄과 견준다.
 - 지표: `laptop_watchdog_health_fails_total{app}`(실패한 회차 수, 깜빡임 포함), `laptop_inside_path_curl_exit`·`laptop_inside_path_duration_seconds`(`inside-check.cmd`, 주소별).
+- 12-09 원인 확인(세 앱 같은 분에 두 길 모두 curl 56·약 0.002초): 12-10부터 `inside-check.cmd`는 1초 안에 받은 56만 1초 뒤 한 번 더 부르고 `laptop_inside_path_retried`로 남긴다(`..\README.md` "안쪽 확인 지표"). watchdog의 health 확인(3분 실패 기준)은 따로 curl을 부르므로 바뀌지 않았다. 56 한 번은 3분 연속이 될 일이 거의 없어 watchdog에는 다시 부르기를 넣지 않았다.
 
 ## 자동 조치 규칙 초안 (아직 안 켬 — 사용자 승인 뒤)
 지금은 숫자와 로그만 낸다. 며칠 본 뒤 아래를 넣을지 정한다.

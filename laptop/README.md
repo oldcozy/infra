@@ -71,6 +71,20 @@ curl.exe -s http://127.0.0.1:9182/metrics | findstr "laptop_inside_up windows_te
 ```
 `laptop_inside_up{...} 1`이 둘(앱마다 하나. 써봄은 두 주소 중 하나라도 200이면 1), `laptop_watchdog_wsl_ok 1`이면 된다. 주소별 결과는 `laptop_inside_path_up{app,path,target}`(path `main` = 첫째, `alt` = 둘째). 써봄 `alt`(127.0.0.1:8000)는 Aside가 일하는 동안 0일 수 있고, `main`이 1이면 정상이다. `host.prom`은 `laptop_disk_measured{volume="C:"} 1`·`{volume="D:"} 1`, `laptop_agent_pid_alive` 둘 다 1, `watchdog.prom`의 `laptop_watchdog_wsl_state 1`이면 된다(자세한 확인은 `watchdog\README.md` 끝). `watchdog.log`는 일이 있을 때만 줄이 생긴다(처음엔 없을 수 있음).
 
+#### 안쪽 확인 지표(`inside.prom`)
+| 지표 | 라벨 | 뜻 |
+|---|---|---|
+| `laptop_inside_up` | `app`, `port` | 앱마다. 주소 중 하나라도 200이면 1 |
+| `laptop_inside_http_status`·`laptop_inside_duration_seconds` | `app`, `port` | 응답한 주소(없으면 첫째)의 HTTP 코드(0 = 응답 없음)·걸린 초 |
+| `laptop_inside_path_up`·`_http_status`·`_duration_seconds` | `app`, `path`(`main`/`alt`), `target` | 주소마다. **마지막 시도** 값 |
+| `laptop_inside_path_curl_exit` | 같음 | 주소마다 curl 끝 코드(0 정상, 7 거절, 28 시간 초과, 52 빈 응답, 56 연결 끊김). **마지막 시도** 값 |
+| `laptop_inside_path_retried` | 같음 | 1 = 첫 시도가 1초 안에 56(연결 즉시 끊김)이라 1초 뒤 한 번 더 불렀다(결과와 상관없이) |
+| `laptop_app_installed` | `app="mygpt"` | 0 = 아직 설치 전이라 안 봄 |
+
+한 번 더 확인(2026-12-10): 12-09 감시 기록에서 세 앱이 같은 분에 함께 0(두 길 모두 curl 56·약 0.002초, 다음 분엔 정상)이 자주 나왔다. Windows→WSL 포트 중계가 가끔 연결을 바로 끊는 것으로 보고, **1초 안에 받은 56만** 모아 1초 한 번 쉬고 주소마다 딱 한 번(시간 제한 3초, `RETRY_MAX_SEC`) 다시 부른다. 다른 코드(7·28·52, 200 아닌 응답)와 1초 넘게 걸린 56은 다시 부르지 않는다(진짜 장애를 늦게 알리지 않게). 걸리는 시간은 최악(주소 다섯 다 10초 시간 초과) 약 50초로 전과 같고, 다섯 다 빠른 56이면 약 21초다. "다시 불러서 살아난 깜빡임"이 얼마나 자주 있는지는 `laptop_inside_path_retried == 1 and laptop_inside_path_curl_exit == 0`으로 본다.
+
+watchdog은 `inside.prom`을 읽지 않고 스스로 curl을 부르므로(3분 실패 기준·WSL 다시 켜기 판단) 이 변경과 상관없다.
+
 창이 1분마다 번쩍이면(`conhost --headless`가 안 먹는 Windows): `schtasks /query /tn "infra watchdog" /v /fo list`로 동작을 보고 알려 주세요.
 
 ### 5. OCI에서 확인

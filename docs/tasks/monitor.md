@@ -55,6 +55,8 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
   - `monitor/SETUP.md` "작은 서버(Micro)로 먼저 올리기" M0~M8(만들기·스왑 2GB·Docker·Tailscale `oci-monitor-micro`·회사 PC에서 `scp`로 `monitor` 폴더 복사(서버에 GitHub 토큰 안 둠)·올리기·노트북 연결·메모리 보기), 메모리 어림 표(합계 약 520~790MB, 어림), "ARM으로 옮기기"(데이터는 버리기 권함, 옮기는 명령도 적음, Micro 종료 때 부트 볼륨 영구 삭제).
 - [ ] Micro 실제로 만들고 올리기(사용자, SETUP M0~M8). 올린 뒤 `docker stats --no-stream`·`free -m` 숫자로 메모리 어림을 실제 값으로 바꾸고 한도를 다시 본다.
 - [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
+- [x] 안쪽 확인 "연결 즉시 끊김(56)"이면 한 번 더(2026-12-10, HANDOFF 5-2): 12-09 기록에서 세 앱이 같은 분에 함께 0(두 길 모두 curl 56·약 0.002초)이 3~10%. `inside-check.cmd`가 첫 바퀴 뒤 1초 안에 받은 56만 모아 1초 한 번 쉬고 주소마다 한 번만(제한 3초) 다시 부른다. 지표 값은 마지막 시도, 새 지표 `laptop_inside_path_retried`. 최악 소요 약 50초(전과 같음). watchdog은 따로 curl을 불러 영향 없음. 시험 3개 더함(빠른 56 → 다시 불러 200, 계속 56 → 두 번까지만, 느린 56 → 안 부름).
+- [ ] 위는 이 PC 시험만(가짜 HTTP 서버가 RST로 끊음). 노트북 반영은 infra main 합치기 → infra-sync로 `D:\prod\infra`(예약 작업이 그 파일을 그대로 부르므로 다시 설치 필요 없음). 며칠 뒤 `laptop_inside_up` 0 비율이 줄었는지, 대시보드에 retried를 넣을지 본다.
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
