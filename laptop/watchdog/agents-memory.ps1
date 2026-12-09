@@ -10,7 +10,7 @@
 #            run_agent.cmd 루프나 python scripts\agent.py serve 프로세스가 없으면 켬
 #   3) 같은 연결기 python이 몇 개 떠 있는지 센다(명령줄을 읽어야 해서 cmd가 아니라 여기서). 2개 이상이면 watchdog.log에 한 줄
 #      (1시간에 한 번). 숫자만 낸다. 정리(끄기)는 하지 않는다
-#   4) agents.prom(그라파나): 연결기 켜짐 여부, 연결기 python 수
+#   4) agents.prom(그라파나): 연결기 켜짐 여부, 연결기 python 수, Windows 쪽 WSL VM 메모리(vmmemWSL)
 # %LOCALAPPDATA%\infra-watchdog·textfile 폴더의 자기 파일 말고는 지우거나 옮기지 않는다.
 param(
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'infra-watchdog'),
@@ -146,6 +146,16 @@ try {
     [void]$sb.Append("# HELP laptop_agent_processes Connector python processes found by command line (1 is normal, 2 or more = overlap). No sample if they could not be counted.`n")
     [void]$sb.Append("# TYPE laptop_agent_processes gauge`n")
     foreach ($k in $counts.Keys) { [void]$sb.Append(("laptop_agent_processes{{app=""{0}""}} {1}`n" -f $k, $counts[$k])) }
+    # Windows 쪽에서 본 WSL VM 메모리(vmmemWSL, 없으면 vmmem). WSL 안쪽 숫자는 laptop/wsl-metrics가 쓴다. 못 찾으면 줄을 쓰지 않는다
+    try {
+        $vm = @($procs | Where-Object { $_.ProcessName -like 'vmmem*' })
+        if ($vm.Count -gt 0) {
+            $vmBytes = ($vm | Measure-Object WorkingSet64 -Sum).Sum
+            [void]$sb.Append("# HELP laptop_wsl_vmmem_bytes Working set of the Windows vmmem/vmmemWSL process (the WSL VM as Windows sees it). No sample if not found.`n")
+            [void]$sb.Append("# TYPE laptop_wsl_vmmem_bytes gauge`n")
+            [void]$sb.Append(("laptop_wsl_vmmem_bytes {0}`n" -f [int64]$vmBytes))
+        }
+    } catch { Say ("vmmem 크기 읽기 실패: {0}" -f $_.Exception.Message) }
     $tmp = Join-Path $MetricsDir 'agents.prom.tmp'
     [IO.File]::WriteAllText($tmp, $sb.ToString(), (New-Object System.Text.UTF8Encoding $false))
     Move-Item -Force -Path $tmp -Destination (Join-Path $MetricsDir 'agents.prom')
