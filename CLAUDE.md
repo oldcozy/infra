@@ -16,6 +16,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 그라파나 화면은 `monitor.oldcozy.com`(감시 서버의 Cloudflare 터널 `monitor-oci` + Access "허용 2명", 세션 1개월)으로 본다(2026-12-08 사용자 결정, 루다·써봄·My GPT와 같은 방식). Tailscale은 감시 서버 ↔ 노트북 수집 길로만 쓴다. 알림 채널은 나중에 정한다.
 - infra 저장소는 **비공개(private)** 다. 앱 저장소(`import-auto`)는 행사 신청 때문에 잠시 공개일 수 있다. 어느 쪽이든 자체 러너가 남의 코드를 돌리지 않게 한다: 배포 워크플로는 `push`(main)와 `workflow_dispatch`만, `pull_request`·`pull_request_target`에는 자체 러너를 쓰지 않는다. 비밀값은 워크플로 로그에 찍지 않는다.
 
+## 앱과의 관계 (2026-12-09 사용자 결정: infra = 관제탑)
+- infra 메인은 루다·써봄·My GPT 메인 **위에서** 공통 표준, 공용 시설(배포·러너·watchdog·감시·노트북 설정), 여러 앱에 걸친 위험 작업(WSL 재시작·큰 배포·노트북 정리)의 순서를 정한다. 앱 개발(무엇을·어떻게, 작업자, 자기 PR 합치기)은 각 앱 메인이 정한다.
+- 앱 메인이 따를 규칙·보고 방법은 `docs/app-rules.md`. 표준을 바꾸면 그 파일을 고치고 세 앱 메인에 알린다.
+- 앱 메인의 상태 보고는 `docs/HANDOFF.md`에 모으고, 감시에서 본 앱 이상은 그 앱 메인에 알린다(고치지는 않음).
+
 ## 지킬 것
 - 비밀값(러너 등록 토큰, Tailscale 키, Grafana 관리자 비밀번호, OCI 키, Cloudflare 토큰)은 코드·커밋·채팅에 넣지 않는다. `.env`는 커밋하지 않는다(`.env.example`만).
 - 로그인·결제·토큰 입력·OCI 가입·관리자 권한 승인은 사용자가 한다.
