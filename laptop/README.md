@@ -87,6 +87,14 @@ watchdog은 `inside.prom`을 읽지 않고 스스로 curl을 부르므로(3분 �
 
 창이 1분마다 번쩍이면(`conhost --headless`가 안 먹는 Windows): `schtasks /query /tn "infra watchdog" /v /fo list`로 동작을 보고 알려 주세요.
 
+### 4-1. WSL 안쪽 지표 걸기 (보통 cmd, 12-10 추가, 한 번)
+WSL 안 메모리·컨테이너별 메모리·WSL DNS를 `wsl.prom`으로 쓰는 WSL 타이머(1분). watchdog과 따로 돌아서 실패해도 watchdog에는 영향이 없다. 설명은 `wsl-metrics\README.md`.
+```
+wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/wsl-metrics/install.sh
+type C:\ProgramData\infra-metrics\wsl.prom
+```
+Windows 쪽 VmmemWSL 메모리는 기존 `infra 메모리·연결기`(5분)가 `agents.prom`에 `laptop_wsl_vmmem_bytes`로 쓴다(작업을 새로 만들지 않음, 파일이 갱신되면 저절로).
+
 ### 5. OCI에서 확인
 `monitor/SETUP.md` 7절. 그라파나 **서버 노트북** 대시보드의 "노트북", "안쪽 확인"이 초록이면 끝.
 

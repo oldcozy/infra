@@ -1093,8 +1093,8 @@ class StaticTest(unittest.TestCase):
         sh = shutil.which("sh")
         if not sh:
             self.skipTest("sh 없음")
-        for name in ("app_up_test.sh", "busy_count_test.sh"):
-            done = subprocess.run([sh, f"laptop/watchdog/tests/{name}"], cwd=REPO, capture_output=True, timeout=120)
+        for name in ("watchdog/tests/app_up_test.sh", "watchdog/tests/busy_count_test.sh", "wsl-metrics/tests/wsl_metrics_test.sh"):
+            done = subprocess.run([sh, f"laptop/{name}"], cwd=REPO, capture_output=True, timeout=120)
             out = done.stdout.decode("utf-8", "replace")
             self.assertEqual(done.returncode, 0, f"{name}:\n{out}")
 
@@ -1104,12 +1104,24 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         exprs = " ".join(t.get("expr", "") for p in dash["panels"] for t in p.get("targets", []))
         scripts = "".join((LAPTOP / f).read_text(encoding="utf-8-sig") for f in (
-            "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1"))
+            "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1",
+            "wsl-metrics/wsl-metrics.sh", "oci-retry/oci_retry.py"))
         for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
             self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
+        # 12-10: 모든 칸에 설명(description)이 있어야 하는 것은 새로 더한 칸(id 40 이상), 남은 메모리 칸은 0.5GB 빨강·1GB 노랑
+        for panel in dash["panels"]:
+            if panel["id"] >= 40 and panel["type"] != "row":
+                self.assertTrue(panel.get("description"), f"칸 {panel['id']}에 설명이 없음")
+        mem = next(x for x in dash["panels"] if x["id"] == 14)
+        self.assertEqual([(t["color"], t["value"]) for t in mem["fieldConfig"]["defaults"]["thresholds"]["steps"]],
+                         [("red", None), ("yellow", 500000000.0), ("green", 1000000000.0)])
+        self.assertEqual(dash["uid"], "laptop-overview")
         # laptop_app_installed는 inside.prom에만 있다(12-08 사용자 요청으로 대시보드 칸을 지움)
         for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_agent_pid_alive",
-                     "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused"):
+                     "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused",
+                     "laptop_wsl_mem_available_bytes", "laptop_wsl_swap_used_bytes", "laptop_wsl_vmmem_bytes",
+                     "laptop_wsl_dns_ok", "laptop_container_mem_bytes", "laptop_container_mem_limit_bytes",
+                     "laptop_oci_retry_last_result", "laptop_oci_retry_runs_total"):
             self.assertIn(name, exprs, f"대시보드에 {name} 패널이 없음")
 
 

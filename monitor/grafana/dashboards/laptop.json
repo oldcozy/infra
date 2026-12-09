@@ -11,7 +11,7 @@
   "graphTooltip": 1,
   "refresh": "1m",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "time": {
     "from": "now-15m",
     "to": "now"
@@ -1323,7 +1323,7 @@
     {
       "type": "stat",
       "title": "남은 메모리",
-      "description": "",
+      "description": "Windows가 쓸 수 있는 남은 메모리. 평소 1.5~1.7GB. 1GB 미만이면 노랑, 0.5GB 미만이면 빨강(12-10 장애 때 0.44GB까지 떨어졌고 그때 WSL 안 DNS·러너·터널이 함께 끊겼다).",
       "id": 14,
       "datasource": {
         "type": "prometheus",
@@ -1369,12 +1369,12 @@
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 1500000000.0
+                "color": "yellow",
+                "value": 500000000.0
               },
               {
                 "color": "green",
-                "value": 2500000000.0
+                "value": 1000000000.0
               }
             ]
           },
@@ -2705,6 +2705,901 @@
             "mode": "palette-classic"
           },
           "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "WSL 안쪽·컨테이너 메모리·DNS·OCI ARM (12-10 장애 뒤에 더함. wsl-metrics가 1분마다 잼)",
+      "id": 40,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 75
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "WSL 남은 메모리",
+      "description": "WSL(리눅스 쪽) 안에서 본 남은 메모리(MemAvailable). 앱·docker 빌드가 WSL 메모리를 다 쓰면 이 값이 0에 가까워진다. 1GB 미만 노랑, 0.5GB 미만 빨강. 값이 없으면 WSL 쪽 보고가 멈춘 것.",
+      "id": 41,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 0,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_available_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_available_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "",
+          "refId": "A_GB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 500000000.0
+              },
+              {
+                "color": "green",
+                "value": 1000000000.0
+              }
+            ]
+          },
+          "unit": "bytes",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "WSL 스왑 사용",
+      "description": "WSL 안에서 스왑(디스크를 메모리처럼 쓰는 것)을 쓴 양. 많이 늘면 메모리가 모자라 느려지는 중이다. 1GB 넘으면 노랑, 2GB 넘으면 빨강.",
+      "id": 42,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 5,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_swap_used_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_swap_used_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "",
+          "refId": "A_GB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1000000000.0
+              },
+              {
+                "color": "red",
+                "value": 2000000000.0
+              }
+            ]
+          },
+          "unit": "bytes",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Windows쪽 WSL(VmmemWSL)",
+      "description": "Windows 작업 관리자에서 보이는 VmmemWSL 메모리, 즉 WSL VM 전체가 Windows 메모리를 차지한 양. 이것이 계속 커지면 Windows 남은 메모리가 줄어든다. 값이 없으면 프로세스를 못 찾은 것.",
+      "id": 43,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 9,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_vmmem_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_vmmem_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "",
+          "refId": "A_GB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "WSL DNS (이름 찾기)",
+      "description": "WSL 안에서 github.com 주소를 찾을 수 있는지. 실패면 러너·터널·docker가 인터넷으로 못 나가는 상태(12-10 08:11~08:37). Windows쪽 인터넷이 멀쩡해도 여기만 실패할 수 있다.",
+      "id": 44,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 14,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_wsl_dns_ok{job=\"laptop\"}",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "실패",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "성공",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "WSL 보고 몇 초 전",
+      "description": "WSL 안 수집기(wsl-metrics)가 마지막으로 지표를 쓴 지 몇 초 지났는지. 2분 넘으면 노랑, 5분 넘으면 빨강 = WSL이 굳었거나 꺼져 WSL 안 숫자를 못 받는 중.",
+      "id": 45,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - laptop_wsl_metrics_timestamp_seconds{job=\"laptop\"}",
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 120.0
+              },
+              {
+                "color": "red",
+                "value": 300.0
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "OCI ARM 마지막 결과",
+      "description": "OCI 무료 ARM 서버 자리 잡기 재시도(5분마다)의 가장 최근 결과. no_capacity=자리 없음, rate_limited=요청이 잦아 쉼, problem=사람이 봐야 하는 문제(빨강), created=만들어짐(초록), exists=이미 있음, retry_later=네트워크 끊김으로 다음에 다시.",
+      "id": 46,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 76
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_oci_retry_last_result{job=\"laptop\"} == 1",
+          "legendFormat": "{{result}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "problem": {
+                  "color": "red"
+                },
+                "created": {
+                  "color": "green"
+                },
+                "exists": {
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "WSL 메모리",
+      "description": "WSL 안 메모리: 전체, 남은 것, 스왑 사용, Windows가 본 VmmemWSL. 남은 것이 0으로 가라앉기 시작하면 위험 신호.",
+      "id": 47,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 80
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_total_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "WSL 전체",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_total_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "WSL 전체",
+          "refId": "A_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_available_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "WSL 남은 것",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_mem_available_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "WSL 남은 것",
+          "refId": "B_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_swap_used_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "스왑 사용",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_swap_used_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "스왑 사용",
+          "refId": "C_GB"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_vmmem_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "VmmemWSL(Windows쪽)",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_wsl_vmmem_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "VmmemWSL(Windows쪽)",
+          "refId": "D_GB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "컨테이너별 메모리",
+      "description": "docker stats로 잰 컨테이너(앱·이름별) 메모리 사용량. 어느 컨테이너가 메모리를 먹는지 가린다. 한도 대비 비율은 오른쪽 칸.",
+      "id": 48,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 80
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_container_mem_bytes{job=\"laptop\"}) and on() (vector(1) == $giB)",
+          "legendFormat": "{{app}} {{container}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(laptop_container_mem_bytes{job=\"laptop\"}) and on() (vector(0) == $giB)",
+          "legendFormat": "{{app}} {{container}}",
+          "refId": "A_GB"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A_GB"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "컨테이너 메모리 한도 대비(%)",
+      "description": "컨테이너 메모리 사용량을 그 컨테이너의 한도로 나눈 비율. 100%에 가까우면 한도에 걸려 죽거나(OOM) 느려진다. 한도를 안 둔 컨테이너는 WSL 전체가 한도로 잡혀 항상 낮게 나온다.",
+      "id": 49,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 80
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * laptop_container_mem_bytes{job=\"laptop\"} / laptop_container_mem_limit_bytes{job=\"laptop\"}",
+          "legendFormat": "{{app}} {{container}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "WSL DNS 성공·걸린 시간",
+      "description": "WSL 안 이름 찾기: 성공 여부(1=성공, 0=실패)와 걸린 시간(초, 실패하면 시간 제한 3초 근처). 12-10 장애 때는 이 값이 0이 되고 러너가 끊겼다.",
+      "id": 50,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 88
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_wsl_dns_ok{job=\"laptop\"}",
+          "legendFormat": "성공 여부 {{host}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_wsl_dns_duration_seconds{job=\"laptop\"}",
+          "legendFormat": "걸린 시간(초) {{host}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "OCI ARM 재시도 결과 횟수(1시간)",
+      "description": "OCI 무료 ARM 서버 자리 잡기 재시도가 최근 1시간에 결과별로 몇 번 돌았는지. no_capacity가 계속이면 자리가 안 나는 중, problem이 생기면 사람이 봐야 한다.",
+      "id": 51,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 88
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (result) (increase(laptop_oci_retry_runs_total{job=\"laptop\"}[1h])) > 0",
+          "legendFormat": "{{result}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
         },
         "overrides": []
       },
