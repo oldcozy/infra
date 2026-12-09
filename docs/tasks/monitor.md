@@ -32,7 +32,7 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 고침(12-02): 써봄을 `127.0.0.1:8000`으로만 보던 것 → Tailscale 주소 먼저 + 127.0.0.1, 하나라도 200이면 정상(`config.cmd`의 `SSEOBOM_HEALTH`·`_HEALTH_ALT`·`_HEALTH_WSL`). Aside가 일하는 동안 루프백이 거부되는 이 노트북에서 멀쩡한 써봄 때문에 `wsl --shutdown`을 할 수 있었다. `inside.prom`에 주소별 `laptop_inside_path_up`·`laptop_inside_path_http_status` 추가(기존 `laptop_inside_up`은 라벨 그대로, 뜻만 "하나라도 200"), 대시보드 "안쪽 살아 있음"에 길별 줄.
 - [x] 고침(12-02): `busy-count.sh` 써봄은 `python -m app.ops busy`(backend, 안 되면 worker) 먼저, 숫자 줄이 없으면 SQL. SQL의 `trial_executions`는 `('starting','running')`(옛 `'applying'`은 없는 값). 출력 약속 그대로.
 - [x] 고침(12-02): `install-tasks.cmd`·`install-exporter.cmd`가 끝날 때(성공·실패 모두) 코드페이지를 되돌림. 스케줄러가 숨겨 돌리는 `watchdog.cmd`·`inside-check.cmd`는 그대로.
-- [ ] 위 세 가지는 이 PC 시험만 했다(가짜 `wsl`·가짜 docker·로컬 HTTP). 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝).
+- [x] 위 세 가지 실제 노트북 확인(12-03, 사용자가 `git pull` 뒤. 보강 `c408a10`과 함께 깔림, 써봄 `laptop_inside_up 1`. HANDOFF "watchdog 보강 … 실제 노트북에 적용·확인").
 - [x] 보강(12-03, 12-02~03에 겪은 일): 자세한 규칙·기준·근거는 `laptop/watchdog/README.md`.
   - 디스크 남은 공간(C 15GB·D 30GB 아래면 로그 1시간 1번, `host.prom`의 `laptop_disk_*`). `dir`로 재고 안 되면 WSL `df`, 못 재면 "못 잼"이 지표에 남음.
   - WSL이 꺼져 있으면(켜지 않고 묻는 확인 `wsl -l --running -q`) 배포 표시가 있어도 켬. 배포 표시 무시 기준 30분 → 10분.
@@ -44,17 +44,21 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
 - [x] 연결 상태 주소(12-03): 루다 `GET http://127.0.0.1:8100/api/agent/status.txt`(import-auto `5b09bfd`)를 `config.cmd` 기본값으로. 숫자 넷·다섯(써봄 제안) 모두 읽고, 999999·-1은 "모름", 붙음 0이 3분 이어지면 로그(배포 중에는 안 셈). 지표 `laptop_agent_connected`·`_last_seen_seconds`·`_busy_jobs`·`_logged_out_services`. 써봄도 넣음(12-03, blog-auto `f6f803c`): `/health/agent.txt`를 Tailscale 주소 먼저·안 되면 127.0.0.1(`SSEOBOM_AGENT_STATUS`·`_ALT`), 첫 줄만 읽음, 200이 아니면 못 물어봄. 시험 38개 통과(이 PC). shellcheck 지적 둘 고침. CI의 Windows 시험 실패는 기록을 못 봐서 짐작되는 곳만 고침(`laptop/watchdog/README.md` "시험").
 - [x] My GPT(12-03, 세 번째 앱. 노트북에는 아직 없음): `config.cmd`의 `MYGPT_*`(health `127.0.0.1:8200/health`, 폴더 `/mnt/d/prod/my-gpt`, 서비스 `my-gpt`). 운영 폴더가 없으면 조용히 건너뜀(`laptop_app_installed{app="mygpt"} 0`만). 안 될 때는 그 컨테이너만 다시 띄우고(3분, 그 뒤 30분마다) **WSL 다시 켜기 판단에는 넣지 않음**. `busy-count.sh`는 그대로. 대시보드에 "My GPT 설치됨" 칸(다른 그래프는 `app` 라벨로 저절로 줄이 생김). 시험 46개 통과(이 PC).
 - [x] 고침(12-03, 실제 노트북에서 본 일): watchdog의 다시 띄우기가 이미지를 빌드할 수 있었음(My GPT 폴더만 받은 직후 13:12에 실제로 빌드). 이제 `app-up.sh`가 `docker compose up -d --no-build`로만 띄운다(세 앱 모두). 이미지가 없으면 띄우지 않고 로그("이미지 없음 … 배포가 처음 빌드함")·`laptop_watchdog_image_missing 1`, 그 앱 때문에 WSL을 다시 켜지도 않음. My GPT "설치됨"은 폴더 + `.env`(이미지는 다시 띄울 때만 봄). 시험 52개 + `app_up_test.sh` 17개 통과(이 PC).
-- [ ] `app_up_test.sh`를 CI의 ubuntu 단계(`busy-count.sh 시험` 옆)에도 넣을지는 main·cicd가 정함(지금도 Windows 단계의 `test_watchdog.py`가 `sh`로 같이 돌린다).
-- [ ] My GPT 남은 것: 바깥 주소가 정해지면 `monitor/prometheus.yml`의 Blackbox 대상에 넣기. 코덱스 로그인 풀림·한도 소진은 health에 없어 지금은 못 봄(앱이 숫자 줄로 알려 주면 넣음).
-- [ ] 위 보강은 이 PC 시험만 했다. 실제 노트북 확인은 `git pull` 뒤 사용자가(`laptop/watchdog/README.md` 끝 "실제 노트북에서 확인").
-- [ ] 아직: 연결기 자동 조치(PID 죽음·안 붙음·겹침 정리)는 며칠 숫자를 본 뒤 사용자 승인으로. 앱 쪽 연결 상태 주소(`RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`)가 생기면 `config.cmd`에 채움. Aside 자동 켜기는 숨김 실행에서 창이 보이게 뜨는지 노트북에서 본 뒤 켬.
+- [x] `app_up_test.sh`를 CI의 ubuntu 단계에 넣음(12-06 cicd `eaeb57a`).
+- [x] My GPT 바깥 주소 `https://mygpt.oldcozy.com/`을 Blackbox outside_302에 넣음(12-08, `0137018`, 바깥 5개 모두 1).
+- [ ] My GPT 남은 것: 코덱스 로그인 풀림·한도 소진은 health에 없어 지금은 못 봄(앱이 숫자 줄로 알려 주면 넣음).
+- [x] 위 보강 실제 노트북 확인(12-03, 사용자. `wsl_state 1`·`wsl_ok 1`·`paused 0`, 디스크·연결기 PID·Aside 수 지표 들어옴). 실제로 아직 못 본 것: WSL 꺼짐에서 켜기, 켜기 실패 때 간격 늘리기, 디스크 기준 아래 로그(시험으로만).
+- [x] 앱 쪽 연결 상태 주소를 `config.cmd`에 채움(12-03, 루다 `RUDA_AGENT_STATUS`·써봄 `SSEOBOM_AGENT_STATUS`, 위 "연결 상태 주소").
+- [ ] 아직: 연결기 자동 조치(PID 죽음·안 붙음·겹침 정리)는 며칠 숫자를 본 뒤 사용자 승인으로. Aside 자동 켜기는 숨김 실행에서 창이 보이게 뜨는지 노트북에서 본 뒤 켬.
 - [x] 작은 무료 서버(E2.1.Micro, 1GB)에 먼저 올릴 준비(2026-12-08, 사용자 "2번" 결정: ARM 시도는 그대로, PAYG 보류).
   - `monitor/docker-compose.micro.yml`: 덮어쓰기 파일. Prometheus 300MB·보관 15일/4GB·동시 조회 4, Grafana 320MB(GOMEMLIMIT 250MiB, 알림·추가 플러그인 끔, 로그 warn), Blackbox 64MB. 켜기는 `.env`의 `COMPOSE_FILE=docker-compose.yml:docker-compose.micro.yml` 한 줄(`.env.example`에 주석으로). `prometheus.yml`·`blackbox.yml`·대시보드는 ARM과 같은 파일(수집 간격도 그대로: 시계열 수천 개라 간격보다 개수가 메모리를 정함).
   - 이미지 세 개 amd64·arm64 둘 다 있음(12-08 `docker manifest inspect`). `docker compose config`(WSL, compose v5.7.1) 기본·Micro 둘 다 통과, `.env`의 `COMPOSE_FILE`로 두 파일이 읽히는 것도 확인.
   - 서버 만들기: **사용자가 OCI 콘솔에서 직접**(이름 `infra-monitor-micro`, x86 Ubuntu 24.04, 기존 VCN·공용 서브넷, `infra-monitor.pub`, 부트 기본 크기). 이유: 한 번만 하는 일이고 Micro는 A1보다 자리가 잘 나며(어림), 노트북에서 돌고 있는 ARM 타이머 스크립트를 건드리지 않는다. 콘솔에서도 며칠 "Out of capacity"면 `oci-retry`에 Micro 한 번 만들기를 넣는 안을 다시 본다. 이름이 `infra-monitor`면 ARM 타이머가 "이미 있음"으로 멈추니 겹치지 않게(`laptop/oci-retry/README.md`에 적음).
   - `monitor/SETUP.md` "작은 서버(Micro)로 먼저 올리기" M0~M8(만들기·스왑 2GB·Docker·Tailscale `oci-monitor-micro`·회사 PC에서 `scp`로 `monitor` 폴더 복사(서버에 GitHub 토큰 안 둠)·올리기·노트북 연결·메모리 보기), 메모리 어림 표(합계 약 520~790MB, 어림), "ARM으로 옮기기"(데이터는 버리기 권함, 옮기는 명령도 적음, Micro 종료 때 부트 볼륨 영구 삭제).
-- [ ] Micro 실제로 만들고 올리기(사용자, SETUP M0~M8). 올린 뒤 `docker stats --no-stream`·`free -m` 숫자로 메모리 어림을 실제 값으로 바꾸고 한도를 다시 본다.
-- [ ] 실제 OCI에서 확인(사용자). cicd와 약속: 배포 중 표시 파일·busy-count.sh(`laptop/watchdog/README.md` 끝)
+- [x] Micro 실제로 만들고 올리기(12-08, `161.33.153.205`, Tailscale `oci-monitor-micro`, 그라파나 `monitor.oldcozy.com`, 대상 7개 모두 up. 자세한 것은 HANDOFF). 그라파나는 데이터 소스 플러그인을 꺼야 켜짐(`GF_PLUGINS_DISABLE_PLUGINS`).
+- [ ] `monitor/SETUP.md` "Micro 메모리 어림"을 실측으로 바꾸고 한도를 다시 본다. 12-08 실측: grafana 140MB, prometheus 31MB, blackbox 17MB, 서버 available 약 527MB, 스왑 약 250MB.
+- [x] 실제 OCI에서 확인(12-08, Micro. 노트북 textfile 지표까지 들어옴).
+- [ ] cicd와 약속한 배포 중 표시 파일·busy-count.sh를 실제 배포 중에 확인(`laptop/watchdog/README.md` 끝).
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
