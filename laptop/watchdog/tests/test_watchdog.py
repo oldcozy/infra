@@ -1107,7 +1107,8 @@ class StaticTest(unittest.TestCase):
             "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1"))
         for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
             self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
-        for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_app_installed", "laptop_agent_pid_alive",
+        # laptop_app_installed는 inside.prom에만 있다(12-08 사용자 요청으로 대시보드 칸을 지움)
+        for name in ("laptop_disk_free_bytes", "laptop_disk_low", "laptop_agent_pid_alive",
                      "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused"):
             self.assertIn(name, exprs, f"대시보드에 {name} 패널이 없음")
 
