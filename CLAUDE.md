@@ -18,7 +18,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 앱과의 관계 (2026-12-09 사용자 결정: infra = 관제탑)
 - infra 메인은 루다·써봄·My GPT 메인 **위에서** 공통 표준, 공용 시설(배포·러너·watchdog·감시·노트북 설정), 여러 앱에 걸친 위험 작업(WSL 재시작·큰 배포·노트북 정리)의 순서를 정한다. 앱 개발(무엇을·어떻게, 작업자, 자기 PR 합치기)은 각 앱 메인이 정한다.
-- 앱 메인이 따를 규칙·보고 방법은 `docs/app-rules.md`. 표준을 바꾸면 그 파일을 고치고 세 앱 메인에 알린다.
+- 앱 메인이 따를 규칙·보고 방법은 `docs/app-rules.md`. 개발 작업자를 클라우드에 맡기는 방식(등급별 모델·배정서·작업자 규칙)은 `docs/cloud-workers.md`. 표준을 바꾸면 그 파일을 고치고 세 앱 메인에 알린다.
 - 앱 메인의 상태 보고는 `docs/HANDOFF.md`에 모으고, 감시에서 본 앱 이상은 그 앱 메인에 알린다(고치지는 않음).
 
 ## 지킬 것
@@ -60,5 +60,5 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 메인(조정): `D:\dev\infra`의 infra 메인 세션(회사 PC·집 PC 어디서든 이 폴더 `main`에서 연 세션). 공통 문서·규칙, `main` 합치기. (12-01~02는 루다 메인 세션이 대신 했다.)
 - `cicd`: `ci-cd/**`, `docs/tasks/cicd.md`
 - `monitor`: `monitor/**`, `laptop/**`, `docs/tasks/monitor.md`
-- 정의는 `.claude/agents/`, 규칙은 `.claude/agent-rules.md`.
+- 정의는 `.claude/agents/`(cicd·monitor·reviewer, 머리에 기본 모델), 규칙은 `.claude/agent-rules.md`. 코드 고치는 일은 클라우드 작업자에 맡기고(`docs/cloud-workers.md`), 로컬 Orca 작업자는 클라우드에 못 맡기는 일에 쓴다.
 - `AGENTS.md`는 다른 도구(Codex 등)용 사본이다. `CLAUDE.md`를 고치면 `AGENTS.md`도 같이 맞춘다.
