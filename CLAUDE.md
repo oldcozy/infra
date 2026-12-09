@@ -61,4 +61,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `cicd`: `ci-cd/**`, `docs/tasks/cicd.md`
 - `monitor`: `monitor/**`, `laptop/**`, `docs/tasks/monitor.md`
 - 정의는 `.claude/agents/`, 규칙은 `.claude/agent-rules.md`.
-- `AGENTS.md`는 다른 도구용 사본인데 12-01 내용(저장소 공개, 그라파나는 Tailscale 안에서만)에 멈춰 있다. 이 파일과 다르면 이 파일이 맞다.
+- `AGENTS.md`는 다른 도구(Codex 등)용 사본이다. `CLAUDE.md`를 고치면 `AGENTS.md`도 같이 맞춘다.
