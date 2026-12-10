@@ -76,7 +76,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 3. Orca 작업 폴더 정리: 집 PC에 infra cicd·monitor 작업 폴더가 있으면 회사 PC처럼 지운다 — `git log --oneline main..<브랜치>`가 비고 `git -C <폴더> status --short`에 고친 파일이 없을 때만, 지울 경로는 사용자 승인 받고 `orca worktree rm --worktree "path:<폴더>" --force --delete-branch`. 안 합친 것이 있으면 지우지 말고 사용자에게 알린다.
 4. Claude 메모리(`~/.claude/projects/.../memory`)는 PC마다 따로라 회사 PC 메모리가 집에 없다. 규칙은 `CLAUDE.md`에 있으니 메모리에 기대지 않는다.
 5. (선택) 집 PC에 `gh` 로그인이 있으면 Actions 결과를 브라우저 대신 `gh run list`로 본다.
-6. 세 앱 메인도 집 PC에서 같은 순서로 맞춘다(각 앱 HANDOFF에 적어 두도록 12-10 알림).
+6. 세 앱 메인도 집 PC에서 같은 순서로 맞춘다. 12-10 세 앱 모두 자기 HANDOFF에 적음(루다 dea36c9·인계 규칙을 CLAUDE.md로 52313af, 써봄 cee934b·환경 id와 작업 만드는 꼴을 docs/cloud-workers.md로, My GPT 4c9ef52). 회사 PC Orca 폴더는 루다(asap·pdd)·써봄(5개) 정리, My GPT는 없음.
 
 ## 다음 할 일 (2026-12-04 금요일 오후 기준, 주말은 집 개발 PC에서 이어 감. 작업 끝마다 여기를 최신으로 고치고 push한다)
 12-04 회사에서 한 것: 써봄 연결기 두 주소 적용 확인(1번), 써봄 워커 Claude 토큰 있음 확인(값은 안 봄, `claude` 2.1.332), OCI 상태 확인(아래 5번), 12-03 밤 PC를 못 끈 이유 정리(끄기 요청이 infra까지 안 옴 + 써봄 확인 중 크롬 확장 끊김 + 회사 PC 잠듦 → 퇴근 전 손작업 끝내기, 끄기는 infra에 직접 부탁).
