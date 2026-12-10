@@ -69,6 +69,15 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 사용자가 바라는 것(12-02): Aside 프로그램이 꺼졌을 때 다시 켜기, 연결기(에이전트)가 불필요하게 여러 개 떴을 때 정리. 지금 watchdog에는 없다(연결기는 "하나도 없으면 켠다"만). 모델이 아니라 watchdog 규칙으로 넣기로 얘기함. 겹침은 먼저 숫자만 내고 알림 → 믿을 만하면 자동 정리. 노트북에서 Aside 실행 파일 이름·켜는 방법 확인이 먼저. monitor 담당 몫, 사용자 진행 승인은 아직.
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
+## 집 개발 PC에서 열 때 (12-10 클라우드 작업자 전환 뒤, 회사 PC와 같게)
+집 PC의 infra 메인 세션은 처음 열 때 이 순서로 맞추고, 끝나면 이 절에 "집 PC 맞춤 끝(날짜)"을 적는다.
+1. `git pull` — 표준(`CLAUDE.md`, `docs/cloud-workers.md`, `docs/app-rules.md`)은 저장소에 있으니 받으면 같아진다. `git config core.hooksPath`가 `.githooks`인지 본다.
+2. 코드 고치는 일은 클라우드 작업자로(RemoteTrigger 한 번 실행, `clear_mcp_connections: true`, 이름 앞머리 `infra-`). 클라우드 작업 목록은 계정 단위라 집에서도 https://claude.ai/code/routines 에 같은 것이 보인다("완료된 루틴 포함").
+3. Orca 작업 폴더 정리: 집 PC에 infra cicd·monitor 작업 폴더가 있으면 회사 PC처럼 지운다 — `git log --oneline main..<브랜치>`가 비고 `git -C <폴더> status --short`에 고친 파일이 없을 때만, 지울 경로는 사용자 승인 받고 `orca worktree rm --worktree "path:<폴더>" --force --delete-branch`. 안 합친 것이 있으면 지우지 말고 사용자에게 알린다.
+4. Claude 메모리(`~/.claude/projects/.../memory`)는 PC마다 따로라 회사 PC 메모리가 집에 없다. 규칙은 `CLAUDE.md`에 있으니 메모리에 기대지 않는다.
+5. (선택) 집 PC에 `gh` 로그인이 있으면 Actions 결과를 브라우저 대신 `gh run list`로 본다.
+6. 세 앱 메인도 집 PC에서 같은 순서로 맞춘다(각 앱 HANDOFF에 적어 두도록 12-10 알림).
+
 ## 다음 할 일 (2026-12-04 금요일 오후 기준, 주말은 집 개발 PC에서 이어 감. 작업 끝마다 여기를 최신으로 고치고 push한다)
 12-04 회사에서 한 것: 써봄 연결기 두 주소 적용 확인(1번), 써봄 워커 Claude 토큰 있음 확인(값은 안 봄, `claude` 2.1.332), OCI 상태 확인(아래 5번), 12-03 밤 PC를 못 끈 이유 정리(끄기 요청이 infra까지 안 옴 + 써봄 확인 중 크롬 확장 끊김 + 회사 PC 잠듦 → 퇴근 전 손작업 끝내기, 끄기는 infra에 직접 부탁).
 기다리는 것(12-04 퇴근 때 답 없음): (가) (사진만은 끝, 12-06 peak 316MB. 4K 변환은 아래 2번) 써봄 클립 메모리 로그 — 사용자에게 노트북 cmd 명령 `wsl -d Ubuntu --cd /mnt/d/prod/app --exec sh -c "docker compose logs worker --since 48h | grep -a -i 'clip render' | tail -n 10"`을 드림. 결과(걸린 시간·영상 길이·`ffmpeg peak NMB`)를 받으면 써봄 세션("써봄 서버(회사)")에 전달, 워커 한도 1GB·WSL 4GB에 비춰 판단. 줄이 없으면 `clip`으로 넓혀 다시. (나) (끝, 12-06 써봄 답) 연결기는 시작할 때 주소를 찍지 않고 넘어갈 때만 "N번째 연결 오류 · N+1번째 주소로 보냄"을 남긴다 → 기록으로는 확인 불가, 12-04 쉼표 목록으로 붙은 것으로 간접 확인. 시작 기록에 "주소 2개"를 남기는 일은 써봄 STATUS 다음 후보. **12-06 집에서 다시 봄**: `clip`으로 96시간 넓혀도 워커 로그에 한 줄도 없음 → 금요일 뒤 영상 만든 일 없음(또는 배포로 컨테이너가 새로 떠 옛 로그가 사라짐). 숫자가 없어 판단 보류, 써봄에서 영상을 한 번 만들면 다시 봄. 써봄 agent.txt `1 1 4 0 0`(Tailscale로 이 PC에서 봄, 붙어 있음).
