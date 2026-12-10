@@ -152,5 +152,5 @@ watchdog이 그동안 WSL을 다시 켜지 않게 cmd에서 `type nul > C:\Progr
 | (없음) | 받기 전 디스크 여유 확인(`DISK_MIN_FREE_GB`), 성공 기록(`refs/infra-deploy/last-ok`)과 `FIRST_FULL` | 더해짐(12-02 장애 뒤) |
 
 ## 실행 목록 이름 (2026-12-10)
-`ci.yml`·`deploy.yml`에 `run-name`이 생겨 Actions 목록에서 "CI · PR #번호 · 제목", "배포 · <CI 이름>"처럼 보인다(자세한 것은 infra `ci-cd/RUNNER.md` 14번).
+`ci.yml`·`deploy.yml`에 `run-name`이 생겨 Actions 목록에서 "CI · PR #번호 · 제목", push는 커밋 제목, 배포는 "배포 · <커밋 제목>"처럼 보인다(자세한 것은 infra `ci-cd/RUNNER.md` 14번).
 앱 저장소는 앱 메인이 이 틀의 두 파일을 다시 가져가 넣어야 반영된다. `name: CI`·`name: Deploy`는 바꾸지 않는다.

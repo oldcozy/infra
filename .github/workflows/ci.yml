@@ -5,8 +5,8 @@
 # 보안: 여기 작업은 전부 GitHub 서버 러너(ubuntu-latest·windows-latest)만 쓴다. 자체 러너는 deploy.yml에서만,
 #       그것도 pull_request가 아닌 workflow_run(main push CI 성공)·workflow_dispatch에서만 쓴다.
 name: CI
-# 실행 목록 이름(run-name): PR은 "CI · PR #번호 · 제목", push는 "CI · 브랜치 · 커밋 메시지", 그 밖은 "CI · 수동 · 브랜치". Deploy가 이 이름을 그대로 가져다 쓴다.
-run-name: "${{ github.event_name == 'pull_request' && format('CI · PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || github.event_name == 'push' && format('CI · {0} · {1}', github.ref_name, github.event.head_commit.message) || format('CI · 수동 · {0}', github.ref_name) }}"
+# 실행 목록 이름(run-name): PR은 "CI · PR #번호 · 제목", push는 공백 한 칸(' ')으로 GitHub 기본 이름(커밋 제목 첫 줄)을 쓴다(표현식에 첫 줄만 자르는 함수가 없고 빈 문자열은 거짓이라 공백), 그 밖은 "CI · 수동 · 브랜치". Deploy가 이 이름을 그대로 가져다 쓴다.
+run-name: "${{ github.event_name == 'pull_request' && format('CI · PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || github.event_name == 'push' && ' ' || format('CI · 수동 · {0}', github.ref_name) }}"
 
 on:
   push:

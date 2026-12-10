@@ -103,6 +103,6 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 
 ## 실행 목록 이름 run-name (2026-12-10 배정 infra-20261210-runname, **실제 GitHub 화면 확인은 아직**)
 - [x] infra ci·deploy와 세 앱 틀(ci·deploy) 8개에 `run-name` 한 줄과 주석만 더함(트리거·if·권한·러너·name 그대로). 이름 규칙은 `ci-cd/RUNNER.md` 14번.
-- [x] 커밋 메시지는 여러 줄: `head_commit.message`를 그대로 쓴다. 첫 줄만 보이게 한다는 문서 근거는 못 찾았으므로 화면 확인 필요. 줄이 길게 보이면 push는 다른 값을 쓴다.
+- [x] (12-10 runname-push) 실제로 PR #3 합친 뒤 실행 #44에 커밋 메시지 전체(본문·Co-Authored-By)가 한 줄로 붙음 → push는 `run-name` 값을 `' '`(공백 한 칸)으로 바꿔 GitHub 기본 이름(커밋 제목)을 쓴다. 근거: GitHub workflow-syntax run-name(생략·공백이면 push는 커밋 메시지, PR은 PR 제목). 빈 문자열은 `||`에서 거짓이라 공백. 배포 이름은 `배포 · <커밋 제목>` 꼴. 합친 뒤 메인이 Actions 목록에서 확인.
 - [x] head_sha 앞 7자: 자르는 표현식 함수가 없어 생략.
 - [ ] 메인: PR CI 목록에서 "CI · PR #…" 확인, 합친 뒤 push CI 이름·배포 이름 확인. 앱 메인은 틀을 다시 가져가 넣기.
