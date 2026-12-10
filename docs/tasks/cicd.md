@@ -100,3 +100,9 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - 템플릿 YAML·deploy.sh 문법 확인 결과, deploy.sh를 가짜 앱 폴더로 시험(가능한 만큼, docker 없이 dry-run 옵션).
 - RUNNER.md에 사용자가 붙여 넣을 명령이 순서대로 있음.
 - 실제 노트북 확인은 안 됨을 보고에 적는다.
+
+## 실행 목록 이름 run-name (2026-12-10 배정 infra-20261210-runname, **실제 GitHub 화면 확인은 아직**)
+- [x] infra ci·deploy와 세 앱 틀(ci·deploy) 8개에 `run-name` 한 줄과 주석만 더함(트리거·if·권한·러너·name 그대로). 이름 규칙은 `ci-cd/RUNNER.md` 14번.
+- [x] 커밋 메시지는 여러 줄: `head_commit.message`를 그대로 쓴다. 첫 줄만 보이게 한다는 문서 근거는 못 찾았으므로 화면 확인 필요. 줄이 길게 보이면 push는 다른 값을 쓴다.
+- [x] head_sha 앞 7자: 자르는 표현식 함수가 없어 생략.
+- [ ] 메인: PR CI 목록에서 "CI · PR #…" 확인, 합친 뒤 push CI 이름·배포 이름 확인. 앱 메인은 틀을 다시 가져가 넣기.

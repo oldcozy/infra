@@ -24,3 +24,7 @@
 
 ## 수동 실행
 Actions → Deploy → Run workflow: `force`(새 커밋 없어도 다시 빌드·연결기 재시작), `no_wait`(진행 중 작업 안 기다림), `dry_run`(시험).
+
+## 실행 목록 이름 (2026-12-10)
+`ci.yml`·`deploy.yml`에 `run-name`이 생겨 Actions 목록에서 "CI · PR #번호 · 제목", "배포 · <CI 이름>"처럼 보인다(자세한 것은 infra `ci-cd/RUNNER.md` 14번).
+앱 저장소는 앱 메인이 이 틀의 두 파일을 다시 가져가 넣어야 반영된다. `name: CI`·`name: Deploy`는 바꾸지 않는다.

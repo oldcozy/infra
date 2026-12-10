@@ -97,3 +97,7 @@ git -C D:\prod\my-gpt pull --ff-only
 ```
 wsl -d Ubuntu --cd /mnt/d/prod/my-gpt --exec sh -c "df -h / /mnt/c /mnt/d && docker compose build my-gpt && docker compose up -d --no-build && curl -s http://127.0.0.1:8200/health"
 ```
+
+## 실행 목록 이름 (2026-12-10)
+`ci.yml`·`deploy.yml`에 `run-name`이 생겨 Actions 목록에서 "CI · PR #번호 · 제목", "배포 · <CI 이름>"처럼 보인다(자세한 것은 infra `ci-cd/RUNNER.md` 14번).
+앱 저장소는 앱 메인이 이 틀의 두 파일을 다시 가져가 넣어야 반영된다. `name: CI`·`name: Deploy`는 바꾸지 않는다.
