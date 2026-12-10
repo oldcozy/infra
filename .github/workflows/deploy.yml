@@ -14,6 +14,8 @@
 # - 수동(Run workflow)은 변수와 상관없이 돈다(처음 dry_run 시험용).
 # - 러너가 꺼져 있으면 배포 작업은 시작을 못 하고 줄만 선다(GitHub은 24시간 기다린다) → guard 작업이 10분 뒤 실행을 취소한다.
 name: Deploy
+# 실행 목록 이름(run-name): CI 뒤 자동 배포는 "배포(infra-sync) · <배포하는 CI 실행 이름>", 수동은 "배포(infra-sync) · 수동 · 브랜치".
+run-name: "${{ github.event_name == 'workflow_run' && format('배포(infra-sync) · {0}', github.event.workflow_run.display_title) || format('배포(infra-sync) · 수동 · {0}', github.ref_name) }}"
 
 on:
   workflow_run:

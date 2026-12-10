@@ -585,3 +585,10 @@ infra_deploy_total{app="ruda",result="failure"} 0
 ```
 - 이 파일들은 배포 때만 새로 쓰인다. 그라파나 "기록이 몇 분 전 것인지"(`windows_textfile_mtime_seconds`)에는 오래된 것처럼
   보이므로 그 칸은 `file!~"deploy-.*"`로 빼야 한다(대시보드는 메인이 고친다).
+
+## 14. 실행 목록 이름(run-name) (2026-12-10, **실제 GitHub 화면 확인은 아직**)
+Actions 목록에서 CI와 배포를 구분하려고 워크플로마다 `run-name`을 넣었다(`name: CI`·`name: Deploy`는 그대로: deploy.yml이 `workflows: ["CI"]`로 본다).
+- CI: PR `CI · PR #번호 · 제목`, push `CI · 브랜치 · 커밋 메시지`, 그 밖 `CI · 수동 · 브랜치`.
+- 배포: CI 뒤 자동은 `배포 · <그 CI 실행 이름>`(`workflow_run.display_title`), 수동은 `배포 · 수동 · 브랜치`. infra는 `배포(infra-sync)`.
+- head_sha 앞 7자는 표현식에 자르는 함수가 없어 넣지 않았다(CI 이름에 이미 커밋 제목이 있음).
+- 앱 저장소는 각 앱 메인이 틀(`ci.yml`·`deploy.yml`)을 다시 가져가야 반영된다.
