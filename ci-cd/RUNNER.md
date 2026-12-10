@@ -592,3 +592,14 @@ Actions 목록에서 CI와 배포를 구분하려고 워크플로마다 `run-nam
 - 배포: CI 뒤 자동은 `배포 · <그 CI 실행 이름>`(push면 `배포 · <커밋 제목>`)(`workflow_run.display_title`), 수동은 `배포 · 수동 · 브랜치`. infra는 `배포(infra-sync)`.
 - head_sha 앞 7자는 표현식에 자르는 함수가 없어 넣지 않았다(CI 이름에 이미 커밋 제목이 있음).
 - 앱 저장소는 각 앱 메인이 틀(`ci.yml`·`deploy.yml`)을 다시 가져가야 반영된다.
+
+## 15. CI 시간 아끼기 (2026-12-10, **실제 GitHub 확인은 이 PR CI와 합친 뒤 첫 push부터**)
+계정이 GitHub Free라 비공개 저장소 Actions는 한 달 2,000분이고, Windows 러너는 2배로 센다. watchdog 시험(Windows, 약 5분 = 10분어치)이
+PR CI와 합친 뒤 main push CI에서 두 번 돌던 것을, **바뀐 파일이 그 시험과 관련 있을 때만** 돌린다(`ci.yml` lint 작업의 "watchdog 시험이 있는지").
+- 관련 있는 것(= `laptop/watchdog/tests/test_watchdog.py`가 읽거나 돌리는 것): `laptop/**`, `monitor/grafana/dashboards/**`(대시보드 JSON 검사),
+  `.gitattributes`(Windows checkout 줄바꿈 → 줄바꿈 검사), `.github/workflows/ci.yml` 자신. 그 밖(`docs/**`·`ci-cd/**`·`monitor/prometheus.yml` 등)만 바뀌면 건너뛴다.
+- 비교: PR은 GitHub이 만든 합친 커밋과 첫 부모(base 끝, checkout `fetch-depth: 2`), push는 `github.event.before`와 그 커밋(없으면 그 커밋만 받아 옴).
+  **비교 기준을 못 구하면 돌린다**(새 브랜치 첫 push `0000…`, 강제 push로 before가 사라짐, 수동 실행 등). 시험 파일이 경로를 더 읽게 되면 이 목록도 같이 고친다.
+- 건너뛴 작업은 "skipped"(GitHub 문서: 건너뛴 작업은 상태를 "Success"로 보고). 다른 작업이 통과하면 CI는 성공이고 Deploy도 그대로 돈다.
+- 같은 PR에 새로 push하면 그 PR의 이전 CI는 취소된다(`concurrency`, PR일 때만). main push·수동 실행은 실행마다 다른 그룹이라 취소·대기가 없다
+  (같은 그룹이면 `cancel-in-progress: false`여도 기다리던 실행이 새 것에 밀려 취소되므로 브랜치로 묶지 않았다).
