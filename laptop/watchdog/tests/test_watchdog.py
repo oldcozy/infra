@@ -1100,16 +1100,18 @@ class StaticTest(unittest.TestCase):
 
     def test_dashboard_json_and_metric_names(self):
         dash = json.loads((REPO / "monitor/grafana/dashboards/laptop.json").read_text(encoding="utf-8"))
-        ids = [p["id"] for p in dash["panels"]]
+        # 접힌 row는 자식 칸을 row의 "panels" 안에 넣는다. 그 칸도 같이 본다
+        all_panels = [q for p in dash["panels"] for q in [p] + p.get("panels", [])]
+        ids = [p["id"] for p in all_panels]
         self.assertEqual(len(ids), len(set(ids)))
-        exprs = " ".join(t.get("expr", "") for p in dash["panels"] for t in p.get("targets", []))
+        exprs = " ".join(t.get("expr", "") for p in all_panels for t in p.get("targets", []))
         scripts = "".join((LAPTOP / f).read_text(encoding="utf-8-sig") for f in (
             "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1",
             "wsl-metrics/wsl-metrics.sh", "oci-retry/oci_retry.py"))
         for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
             self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
         # 12-10: 모든 칸에 설명(description)이 있어야 하는 것은 새로 더한 칸(id 40 이상), 남은 메모리 칸은 0.5GB 빨강·1GB 노랑
-        for panel in dash["panels"]:
+        for panel in all_panels:
             if panel["id"] >= 40 and panel["type"] != "row":
                 self.assertTrue(panel.get("description"), f"칸 {panel['id']}에 설명이 없음")
         mem = next(x for x in dash["panels"] if x["id"] == 14)
