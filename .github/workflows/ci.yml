@@ -17,6 +17,13 @@ on:
 permissions:
   contents: read
 
+# CI 시간 아끼기: 같은 PR에 새로 push하면 그 PR의 이전 CI는 취소한다(cancel-in-progress는 pull_request일 때만).
+# main push·수동 실행은 실행마다 다른 그룹(run_id)이라 서로 기다리거나 취소되지 않는다
+# (그룹을 브랜치로 묶으면 cancel-in-progress가 false여도 "기다리던" 실행은 새 것에 밀려 취소된다 → 배포가 기다리는 main CI가 빠질 수 있음).
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
     name: 배포·받기 스크립트 시험
@@ -77,7 +84,10 @@ jobs:
     outputs:
       watchdog_tests: ${{ steps.find.outputs.watchdog_tests }}
     steps:
+      # 2: PR은 GitHub이 만든 합친 커밋(HEAD)과 첫 부모(HEAD^1 = base 끝)를 비교한다(아래 "watchdog 시험이 있는지")
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       # ci-cd/**는 경고(warning) 이상이 하나라도 있으면 실패. 그 아래(note·style)는 보여 주기만 한다
       # (시험 파일의 "조건 && ok || bad" 꼴이 note로 수십 줄 나온다. ok·bad는 늘 성공이라 문제없는 꼴)
@@ -111,19 +121,50 @@ jobs:
           "$RUNNER_TEMP/actionlint" -version | head -n 1
           "$RUNNER_TEMP/actionlint" -config-file ci-cd/actionlint.yaml .github/workflows/*.yml ci-cd/templates/*/*.yml
 
-      # watchdog 시험(laptop/watchdog/tests/test_watchdog.py)이 있으면 아래 Windows 작업을 켠다
+      # watchdog 시험(laptop/watchdog/tests/test_watchdog.py)이 있고, 바뀐 파일이 그 시험과 관련 있을 때만 아래 Windows 작업을 켠다
+      # (Windows 러너는 2배로 세어 한 번에 10분어치). 관련 = test_watchdog.py가 읽거나 돌리는 것:
+      #   laptop/**(스크립트·시험·줄바꿈 검사), monitor/grafana/dashboards/**(대시보드 JSON 검사),
+      #   .gitattributes(Windows checkout 줄바꿈 → 줄바꿈 검사), 이 파일(.github/workflows/ci.yml).
+      # 비교: PR은 합친 커밋 HEAD ↔ HEAD^1(base 끝), push는 event.before ↔ HEAD.
+      # 비교 기준을 못 구하면(새 브랜치 첫 push 0000…, 강제 push로 before가 없음, 수동 실행 등) 반드시 돌린다(모르면 돌린다).
       - name: watchdog 시험이 있는지
         id: find
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ -f laptop/watchdog/tests/test_watchdog.py ]; then
-            echo "watchdog_tests=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ ! -f laptop/watchdog/tests/test_watchdog.py ]; then
             echo "watchdog_tests=false" >> "$GITHUB_OUTPUT"
             echo "laptop/watchdog/tests/test_watchdog.py 없음 → Windows 시험 건너뜀"
+            exit 0
           fi
+          base=
+          case "$EVENT" in
+            pull_request) base=$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null) || base= ;;
+            push) base=$BEFORE ;;
+          esac
+          run=true
+          if [ -z "$base" ] || ! printf '%s' "$base" | grep -q '[^0]'; then
+            why="비교 기준 없음(이벤트 $EVENT, before '${base}')"
+          elif ! git cat-file -e "${base}^{commit}" 2>/dev/null && ! git fetch -q --no-tags --depth=1 origin "$base"; then
+            why="비교 기준 커밋 $base 를 받지 못함(강제 push 등)"
+          elif ! changed=$(git diff --name-only "$base" HEAD); then
+            why="git diff 실패"
+          else
+            hit=$(printf '%s\n' "$changed" | grep -E '^(laptop/|monitor/grafana/dashboards/|\.gitattributes$|\.github/workflows/ci\.yml$)' || true)
+            if [ -n "$hit" ]; then
+              why="관련 파일 바뀜: $(printf '%s\n' "$hit" | head -n 5 | tr '\n' ' ')"
+            else
+              run=false
+              n=$(printf '%s\n' "$changed" | grep -c . || true)  # set -e: 0개면 grep이 1로 끝나도 멈추지 않게
+              why="바뀐 파일 ${n}개 중 watchdog 시험과 관련된 것 없음"
+            fi
+          fi
+          echo "watchdog_tests=$run" >> "$GITHUB_OUTPUT"
+          echo "Windows watchdog 시험: $run ($why)"
 
   # watchdog 시험: Windows cmd + 가짜 wsl·가짜 tasklist·로컬 HTTP 서버(실제 WSL은 안 건드림). 5분쯤, 파이썬만 있으면 된다.
-  # 시험 파일이 생기기 전에는 건너뛴다(Windows 러너를 켜지도 않음).
+  # 시험 파일이 없거나 바뀐 파일이 관련 없으면 건너뛴다(Windows 러너를 켜지도 않음). 건너뛴 작업은 skipped라 CI 결과(success)는 그대로.
   # GitHub Windows 러너의 콘솔 코드페이지(949 아님)에서 도는지 아직 모른다 → 처음에는 실패해도 CI 전체(와 배포)를 막지 않고
   # 경고만 남긴다. 몇 번 통과하는 것을 본 뒤 continue-on-error를 빼서 실패가 막게 바꾼다.
   watchdog:

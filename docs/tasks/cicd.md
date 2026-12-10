@@ -106,3 +106,7 @@ push(main)만 하면 테스트 → 서버 노트북 자동 배포. 원격 데스
 - [x] (12-10 runname-push) 실제로 PR #3 합친 뒤 실행 #44에 커밋 메시지 전체(본문·Co-Authored-By)가 한 줄로 붙음 → push는 `run-name` 값을 `' '`(공백 한 칸)으로 바꿔 GitHub 기본 이름(커밋 제목)을 쓴다. 근거: GitHub workflow-syntax run-name(생략·공백이면 push는 커밋 메시지, PR은 PR 제목). 빈 문자열은 `||`에서 거짓이라 공백. 배포 이름은 `배포 · <커밋 제목>` 꼴. 합친 뒤 메인이 Actions 목록에서 확인.
 - [x] head_sha 앞 7자: 자르는 표현식 함수가 없어 생략.
 - [ ] 메인: PR CI 목록에서 "CI · PR #…" 확인, 합친 뒤 push CI 이름·배포 이름 확인. 앱 메인은 틀을 다시 가져가 넣기.
+
+## CI 시간 아끼기 (2026-12-10 배정 infra-20261210-ci-minutes, **실제 GitHub 확인은 PR CI·합친 뒤 첫 push**)
+- [x] `ci.yml`: Windows watchdog 시험은 `laptop/**`·`monitor/grafana/dashboards/**`·`.gitattributes`·`ci.yml`이 바뀔 때만(모르면 돌림), 같은 PR 새 push 때 이전 PR CI 취소. 설명은 `ci-cd/RUNNER.md` 15번.
+- [ ] 메인: 합친 뒤 docs만 바꾼 push에서 watchdog 작업이 skipped·CI 성공·Deploy가 도는지 확인.
