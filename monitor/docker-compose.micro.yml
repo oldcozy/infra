@@ -27,10 +27,15 @@ services:
   blackbox:
     mem_limit: 64m
 
+  alertmanager:
+    environment:
+      GOMEMLIMIT: 36MiB                     # 한도(48MB)에 닿기 전에 Go가 먼저 메모리를 치우게
+    mem_limit: 48m
+
   grafana:
     environment:
       GOMEMLIMIT: 250MiB                    # 한도(320MB)에 닿기 전에 Go가 먼저 메모리를 치우게
-      GF_UNIFIED_ALERTING_ENABLED: "false"  # 알림은 아직 없음(채널 나중에). ARM에서 알림을 만들 때 켠다
+      GF_UNIFIED_ALERTING_ENABLED: "false"  # 그라파나 알림은 쓰지 않는다(알림은 Alertmanager+Gmail, 12-12). 무거워서 계속 끈다
       GF_PLUGINS_PREINSTALL_DISABLED: "true" # 기본으로 깔리는 추가 플러그인 안 받음(대시보드는 기본 패널만 씀)
       GF_LOG_LEVEL: warn
       # 2026-12-08 실제 Micro: 그라파나가 함께 든 데이터 소스 플러그인 13개를 각각 따로 띄워(프로세스 13개)

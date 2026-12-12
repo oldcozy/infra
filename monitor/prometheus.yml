@@ -4,6 +4,15 @@ global:
   scrape_timeout: 10s
   evaluation_interval: 30s
 
+# 알림: 규칙은 alert-rules.yml, 보낼 곳은 Alertmanager(compose 안 이름 alertmanager:9093)
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   # Prometheus 자기 자신
   - job_name: prometheus
@@ -53,3 +62,8 @@ scrape_configs:
   - job_name: blackbox
     static_configs:
       - targets: ["blackbox:9115"]
+
+  # Alertmanager 자기 상태
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

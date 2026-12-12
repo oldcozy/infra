@@ -76,6 +76,7 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
   - PR #11 검토 반영: heal.sh 끝 표시(`END`)를 LF 줄에서도 찾음, 다시 켠 횟수를 restart 전에 적음, `HEAL_MAX_SEC` 35초·안쪽 제한 더 짧게, 로그 방식은 edge·터널 연결 오류만 셈, `pgrep` 없음·실패면 러너를 안 건드림(경로 없이 한 번 더 찾음), `outbound-check.sh`가 스스로 못 재면 빈 출력.
   - 시험: `heal_test.sh`(81개, CI ubuntu에 넣음), `test_watchdog.py` `OutboundTest`(Windows, CI windows). 대시보드 새 줄 "바깥 연결·자동 조치"(칸 id 60~67).
   - 노트북 반영 뒤 볼 것: `laptop_cloudflared_connections`가 -1이면 메트릭을 못 읽는 것(nsenter 없음·메트릭 포트 다름) → 로그 방식으로 도는지 확인. 러너 `.service` 파일이 있는지. 러너 재연결 줄(`Runner reconnected` 등)의 실제 글은 노트북 `_diag`로 확인 필요.
+- [x] 12-12 알림 메일(배정 `infra-20261212-gmail-alert`, 이슈 #9, 클라우드 작업자. **실제 서버 확인 안 함**): Alertmanager(compose·micro 48m)·`alert-rules.yml` 14개·`alertmanager/` 틀(시작할 때 sed로 `.env` 값 대입, 비밀번호는 컨테이너 /tmp 파일)·`.env.example` 빈 칸·SETUP "알림 메일 켜기". 사용자가 할 일: Gmail 앱 비밀번호 만들기·서버 `.env`에 넣기. 남음: 이슈 #8 지표(`laptop_outbound_ok` 등) 규칙은 주석.
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.

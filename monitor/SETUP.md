@@ -126,11 +126,73 @@ docker stats --no-stream
 | Prometheus | 100~180 | 300 |
 | Grafana | 120~200 (켜질 때 더) | 320 |
 | Blackbox | 10~20 | 64 |
+| Alertmanager(12-12 추가) | 15~30 | 48 |
 | **합계** | **약 520~790** | 컨테이너 한도 합 684 |
 
 Micro가 실제로 쓸 수 있는 메모리는 1GB보다 조금 적다(커널 몫 빼고 약 950MB). 평소엔 들어가고, 그라파나 시작·Prometheus 압축(2시간마다)·`apt upgrade`처럼 잠깐 느는 때는 스왑 2GB가 받는다. 컨테이너 한도는 "평소보다 넉넉하게, 셋 합쳐도 서버 전체를 못 넘게" 잡았다. 한 컨테이너가 한도에 닿으면 그 컨테이너만 다시 켜진다(`restart: unless-stopped`).
 
 CPU도 작다(1/8 OCPU, 잠깐은 더 씀). 대시보드를 긴 기간(30일 등)으로 열면 느릴 수 있다 — 기본 화면(몇 시간)으로 본다.
+
+### 알림 메일(Alertmanager + Gmail) 켜기 — 12-12 추가
+Alertmanager가 Prometheus의 알림 규칙(`monitor/alert-rules.yml`)을 받아 Gmail로 메일을 보낸다. 그라파나 알림은 쓰지 않는다. 메일 주소·앱 비밀번호는 서버 `monitor/.env`에만 둔다(저장소에 없음). 시작할 때 `alertmanager/alertmanager.yml.tmpl`의 자리표시를 `.env` 값으로 바꿔 컨테이너 안 `/tmp/alertmanager.yml`을 만들고, 비밀번호는 `/tmp/smtp_pass`에 쓴다(환경 변수를 설정 파일이 직접 못 펼치기 때문).
+
+**① 사용자가 할 일 (먼저)**
+1. 보내는 Gmail 계정에서 Google 계정 → 보안 → 2단계 인증을 켠다 → 같은 곳 "앱 비밀번호"에서 하나 만든다(16자리).
+2. 감시 서버 SSH 창에서 `~/infra/monitor/.env`를 열어 아래 세 줄(필요하면 넷째)을 채운다. 값은 채팅·커밋에 적지 않는다.
+   ```
+   ALERT_SMTP_USER=<보내는 Gmail 주소>
+   ALERT_SMTP_PASSWORD=<앱 비밀번호, 띄어쓰기 없이>
+   ALERT_TO=<받을 주소>
+   # ALERT_FROM=<보낸 사람 표시, 비우면 ALERT_SMTP_USER>
+   ```
+   `chmod 600 ~/infra/monitor/.env`
+
+**② 파일 올리기 (회사 PC cmd, 저장소 폴더에서)**
+```
+scp -i ~/.ssh/oci-infra.key monitor/docker-compose.yml monitor/docker-compose.micro.yml monitor/prometheus.yml monitor/alert-rules.yml ubuntu@161.33.153.205:infra/monitor/
+ssh -i ~/.ssh/oci-infra.key ubuntu@161.33.153.205 "mkdir -p infra/monitor/alertmanager"
+scp -i ~/.ssh/oci-infra.key monitor/alertmanager/alertmanager.yml.tmpl monitor/alertmanager/kr.tmpl ubuntu@161.33.153.205:infra/monitor/alertmanager/
+```
+
+**③ 올리기 (서버)**
+```
+cd ~/infra/monitor
+docker compose config -q && echo 설정OK     # .env의 ALERT_* 가 비어도 통과한다(아래 참고)
+docker compose up -d
+docker compose ps                            # alertmanager Up, prometheus Up
+docker compose logs --tail 20 alertmanager   # "Listening on :9093" 이 보이면 정상
+curl -s http://127.0.0.1:9090/api/v1/rules | head -c 300   # 규칙이 읽혔는지
+curl -s http://127.0.0.1:9090/api/v1/alertmanagers          # activeAlertmanagers 에 alertmanager:9093
+```
+Prometheus 설정만 다시 읽힐 때는 `curl -X POST http://127.0.0.1:9090/-/reload`.
+
+`.env`의 `ALERT_SMTP_USER`·`ALERT_SMTP_PASSWORD`·`ALERT_TO`가 비어 있어도 compose 명령(ps·logs·다른 서비스 up)은 멈추지 않는다. 이때 alertmanager는 "알림 메일 설정이 비어 있습니다" 안내 한 줄을 로그에 남기고 대기만 하고(재시작 반복 없음), Prometheus는 알림 보내기 실패만 로그에 남기고 나머지는 정상이다. `.env`를 채운 뒤 `docker compose up -d alertmanager`로 다시 띄우면 된다.
+
+**④ 시험 메일 (서버)** — 가짜 알림 하나를 보낸다. 1~2분 안에 받은편지함(스팸함도)에 `[알림] 시험알림` 메일이 와야 한다.
+```
+curl -s -XPOST http://127.0.0.1:9093/api/v2/alerts -H 'Content-Type: application/json' -d '[{"labels":{"alertname":"시험알림","severity":"info"},"annotations":{"summary":"시험 메일입니다","description":"Alertmanager→Gmail 연결 확인용. 무시해도 됩니다."}}]'
+```
+(group_wait 30초 뒤에 보낸다. "풀림" 메일은 알림이 끝나는 5분 뒤쯤 온다.) 안 오면 `docker compose logs alertmanager`에서 `smtp`·`535`(비밀번호 틀림)·`i/o timeout`(587 막힘)을 찾는다. 설정 검사: `docker compose exec alertmanager amtool check-config /tmp/alertmanager.yml`.
+
+**⑤ 알림 규칙 요약** (한국어 이름, 되풀이 4시간, 풀리면 "풀림" 메일)
+| 이름 | 조건 | 기다림 |
+|---|---|---|
+| 노트북수집끊김 | `up{job="laptop"}==0` | 5분 |
+| 바깥주소실패 | `probe_success{job=~"outside_.*"}==0`(주소별) | 5분 |
+| 블랙박스꺼짐 | `up{job="blackbox"}==0` | 5분 |
+| WSL다시켜짐 | watchdog WSL 재시작·켜기 횟수가 15분 안에 늘어남 | 바로 |
+| 컨테이너다시띄움 | `laptop_watchdog_container_restarts_total` 15분 안 증가(앱별) | 바로 |
+| 앱안쪽응답없음 | `laptop_watchdog_fail_streak>=5`, 배포·멈춤 표시 없을 때 | 5분 |
+| 앱연결기안붙음·죽음 | `laptop_agent_connected==0` / PID 죽음, 배포·멈춤 표시 없을 때 | 5분 |
+| WSL켜기실패반복 | `laptop_watchdog_wsl_up_fail_streak>=2` | 5분 |
+| 이미지없음 | `laptop_watchdog_image_missing==1` | 15분 |
+| watchdog멈춤표시잊음 | `laptop_watchdog_paused==1` | 3시간 |
+| 디스크여유부족·못잼 | `laptop_disk_low==1` / `laptop_disk_measured==0` | 5분 / 15분 |
+| 배포실패 | `infra_deploy_last_success==0`(앱별) | 5분 |
+
+이슈 #8이 만드는 `laptop_outbound_ok`(WSL 바깥 연결) 규칙은 지표가 아직 없어 `alert-rules.yml`에 주석으로만 있다. 지표가 생기면 주석을 풀고 이름을 맞춘다.
+
+**메모리(어림, 재 본 적 없음)**: Alertmanager는 한도 48MB(Micro)·128MB(ARM), 평소 15~30MB. 위 Micro 합계(520~790MB)에 더해 약 535~820MB, 컨테이너 한도 합은 684→732MB. 스왑 2GB가 받쳐 주지만, `docker stats`에서 alertmanager가 한도에 자주 닿거나 `free -m`의 available이 100MB 밑이면 메인 세션에 알린다.
 
 ### ARM으로 옮기기 (ARM이 잡히면)
 노트북 타이머 기록에 "만들어짐"이 나오면:
@@ -265,5 +327,5 @@ docker compose restart blackbox                          # blackbox.yml만 바�
 | Micro에서 컨테이너가 자꾸 다시 켜짐 | `docker compose ps`의 재시작, `docker stats --no-stream`, `free -m`. 한도에 닿는 것이면 숫자를 메인 세션에 알린다(`docker-compose.micro.yml` 한도 조정) |
 
 ## 쓰는 자원
-ARM: Prometheus 메모리 한도 1GB, Grafana 512MB, Blackbox 128MB(서버 12GB 중). Micro: 300MB·320MB·64MB(위 "Micro 메모리 어림"). 데이터는 Docker 볼륨 `monitor_prometheus-data`, `monitor_grafana-data`.
-알림(메일·메신저)은 아직 없다(채널은 나중에 정함).
+ARM: Prometheus 메모리 한도 1GB, Grafana 512MB, Blackbox 128MB(서버 12GB 중). Micro: 300MB·320MB·64MB(+Alertmanager 48MB)(위 "Micro 메모리 어림"). 데이터는 Docker 볼륨 `monitor_prometheus-data`, `monitor_grafana-data`.
+알림은 Alertmanager + Gmail(위 "알림 메일 켜기"). Alertmanager 한도 Micro 48MB·ARM 128MB.
