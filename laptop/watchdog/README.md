@@ -133,20 +133,20 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 
 ### 앱이 알려 주는 연결 상태
 "PID는 살아 있는데 서버에 안 붙음"과 "Aside 로그인 풀림"은 바깥에서 알 수 없어서 앱이 알려 준다. 주소는 `config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`(비어 있으면 안 봄).
-- **루다(있음, import-auto `5b09bfd`, 12-03)**: `GET http://127.0.0.1:8100/api/agent/status.txt`. 로그인 없이 200, `text/plain`, 한 줄에 숫자 넷: `붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수` 예) `1 1 12 0`. `config.cmd` 기본값으로 들어 있다.
+- **루다(있음, import-auto `5b09bfd`, 12-03. 다섯째 숫자는 12-12에 확인)**: `GET http://127.0.0.1:8100/api/agent/status.txt`. 로그인 없이 200, `text/plain`, 한 줄에 숫자 다섯: `붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수 로그인풀린서비스수` 예) `1 1 1 0 1`(12-12 실제 값). 옛 앱은 넷만 냈고, 넷이어도 watchdog은 그대로 읽는다(다섯째 지표만 안 냄). `config.cmd` 기본값으로 들어 있다.
   - 붙음은 60초 안에 연결기 소식이 있거나 작업 중이면 1.
   - 마지막 응답 뒤 초는 서버가 켜진 뒤 한 번도 못 들었으면 `999999` → watchdog은 "모름"으로 보고 `laptop_agent_last_seen_seconds`를 내지 않는다.
   - 연결기는 작업하는 동안 서버에 묻지 않는다. 그래서 진행 중 작업(넷째)이 0보다 크면 셋째가 커져도 정상이다. **문제로 보는 것은 붙음(첫째)이 0인 상태가 이어질 때뿐**이다(3분, `AGENT_OFF_LOG`).
-  - 백엔드를 다시 켠 직후 6초쯤은 `0 0 999999 0`이다. 배포 표시가 있는 동안은 세지 않고, 3분 이어져야 적으므로 한두 번의 0은 지나간다.
+  - 백엔드를 다시 켠 직후 6초쯤은 `0 0 999999 0 …`(다섯째는 그때그때)이다. 배포 표시가 있는 동안은 세지 않고, 3분 이어져야 적으므로 한두 번의 0은 지나간다.
   - 서버가 내려가 있으면 주소가 응답하지 않는다 → `laptop_agent_connected -1`(못 물어봄). 이것은 붙음 0으로 세지 않는다(서버가 내려간 것은 health 규칙 몫).
 - **써봄(있음, blog-auto `f6f803c`, 12-03 10:37 배포)**: `GET /health/agent.txt`. 로그인 없이 200, `text/plain`(바깥 Cloudflare 주소로는 404). 첫 줄에 숫자 다섯: `붙음(1/0) 연결기수 마지막응답뒤초 진행중작업수 로그인풀린서비스수`. 둘째 줄은 한글 칸 설명이라 **첫 줄만 읽는다**. `config.cmd` 기본값으로 들어 있다.
   - 주소 둘(health와 같은 순서): `SSEOBOM_AGENT_STATUS` = Tailscale 주소 `http://100.118.184.104:8000/health/agent.txt`를 먼저, 응답하지 않거나 200이 아니면 `SSEOBOM_AGENT_STATUS_ALT` = `http://127.0.0.1:8000/health/agent.txt`. 이 노트북은 Aside가 일하는 동안 `127.0.0.1:8000`이 거부되는 일이 있어서 한 주소만 보면 멀쩡한데 "못 물어봄"이 된다. 둘 다 안 되면 -1(못 물어봄)이고, 이것은 "안 붙음"으로 세지 않는다.
   - 붙음은 heartbeat가 45초 안이면 1. 값의 예: 연결 기록 없음 `0 0 -1 0 0`, heartbeat 직후 `1 1 0 0 0`, 무신사 로그인 풀림 `1 1 0 0 1`. 셋째 `-1`은 "모름"으로 보고 `laptop_agent_last_seen_seconds`를 내지 않는다.
   - DB를 못 읽으면 503과 `-1 -1 -1 -1 -1` → 200이 아니므로 "못 물어봄"(-1). 숫자 지표는 내지 않는다.
   - 써봄 배포가 연결기를 다시 켠 직후에는 잠깐 0일 수 있다. 배포 표시가 있는 동안은 세지 않고 3분 이어져야 적으므로 지나간다.
-  - 다섯째(로그인이 풀린 서비스 수)는 `laptop_agent_logged_out_services{app="sseobom"}`로 낸다. 지금은 숫자만(로그·조치 없음). Aside 자동 켜기를 켤지 정할 때 이 숫자를 같이 본다.
-- 읽는 법(`host-check.cmd`): 첫 줄의 낱말 다섯까지. 첫째가 숫자가 아니면(로그인 화면 등) 못 읽은 것(-1). 셋째가 `999999`이거나 숫자가 아니면(`-1`) "모름". 넷째·다섯째는 있으면 낸다.
-- 지표: `laptop_agent_connected`(1 붙음, 0 안 붙음, -1 못 물어봄), `laptop_agent_last_seen_seconds`, `laptop_agent_busy_jobs`(넷째), `laptop_agent_logged_out_services`(다섯째, 있을 때만).
+  - 다섯째(로그인이 풀린 서비스 수)는 `laptop_agent_logged_out_services{app="sseobom"}`로 낸다(루다는 `{app="ruda"}`). 지금은 숫자만(로그·조치 없음). Aside 자동 켜기를 켤지 정할 때 이 숫자를 같이 본다.
+- 읽는 법(`host-check.cmd`): 첫 줄의 낱말 다섯까지. 첫째가 숫자가 아니면(로그인 화면 등) 못 읽은 것(-1). 셋째가 `999999`이거나 숫자가 아니면(`-1`) "모름". 넷째·다섯째는 있으면 낸다(루다·써봄 같은 코드: `S5`→`A_OUT_<앱>`).
+- 지표: `laptop_agent_connected`(1 붙음, 0 안 붙음, -1 못 물어봄), `laptop_agent_last_seen_seconds`, `laptop_agent_busy_jobs`(넷째), `laptop_agent_logged_out_services`(다섯째, 있을 때만. 루다·써봄 모두).
 - cmd가 JSON을 못 읽어서 숫자 줄이다. 비밀값·사람 이름 없이 숫자만.
 
 ## 지표 이름 (알림 규칙에 쓸 것)
@@ -181,7 +181,7 @@ laptop_disk_low == 1                                              # 디스크 �
 laptop_disk_measured == 0                                         # 디스크를 못 잼 (for: 15m)
 laptop_agent_pidfile_present == 1 and laptop_agent_pid_alive == 0 # 연결기 python 죽음 (for: 5m)
 laptop_agent_connected == 0                                       # 연결기가 서버에 안 붙음 (for: 5m)
-laptop_agent_logged_out_services > 0                              # Aside 로그인 풀림 (써봄이 주면)
+laptop_agent_logged_out_services > 0                              # 로그인 풀림 (루다·써봄이 주면)
 laptop_agent_processes >= 2                                       # 연결기 겹침 (for: 10m)
 laptop_aside_processes{image="Aside.exe"} == 0                    # Aside 꺼짐 (for: 5m)
 laptop_watchdog_image_missing == 1                                # 이미지 없음: Deploy를 돌려야 함 (for: 15m)
