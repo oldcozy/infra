@@ -454,7 +454,7 @@ set "heal_bad=0"
 set "HEAL_RAN=1"
 set "LOGT=%time: =0%"
 for /f "usebackq tokens=1* delims= " %%a in ("%HF%") do if "%%a"=="LOG" >> "%LOG%" echo %date% !LOGT:~0,8! %%b
-findstr /v /b /c:"LOG " /c:"END" "%HF%" > "%STATE_DIR%\heal.prom" 2>nul
+findstr /v /b /i /c:"LOG " /c:"END" "%HF%" > "%STATE_DIR%\heal.prom" 2>nul
 findstr /c:"_total" "%STATE_DIR%\heal.prom" > "%STATE_DIR%\heal_total.prom" 2>nul
 exit /b 0
 

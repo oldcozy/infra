@@ -27,7 +27,7 @@ case "$*" in
   "compose ps -q cloudflared") [ -f "$FAKE/noctr_$app" ] || echo "cid-$app" ;;
   "inspect -f {{.State.Pid}} cid-"*) echo "4${#3}" ;;
   "compose logs --no-color --since "*" cloudflared") [ -f "$FAKE/cflog_$app" ] && cat "$FAKE/cflog_$app"; exit 0 ;;
-  "compose restart cloudflared") exit "$(cat "$FAKE/restart_rc" 2>/dev/null || echo 0)" ;;
+  "compose restart cloudflared") [ -f "$FAKE/restart_hang" ] && sleep 10; exit "$(cat "$FAKE/restart_rc" 2>/dev/null || echo 0)" ;;
   *) exit 99 ;;
 esac
 EOF
@@ -126,6 +126,15 @@ check "2.   그만둔다는 표시" yes "$([ -f "$tmp/state/cf_ruda.held" ] && e
 # 30분이 지나면(첫 번째에서 30분) 다시 할 수 있다
 i=0; while [ $i -lt 6 ]; do run; i=$((i + 1)); done
 check "2. 첫 번째에서 30분 지나면 다시" 3 "$(called 'compose restart cloudflared')"
+
+# ---- 2-1. 다시 켜는 중에 heal.sh가 끊겨도(watchdog의 timeout) 30분 2번 한도는 지킨다 ----
+reset
+echo 0 > "$FAKE/cf_ruda"; touch "$FAKE/restart_hang"
+hung() { timeout 2 env HEAL_STATE_DIR="$tmp/state" HEAL_NOW=$T sh "$heal" 1 1 0 1 1 - "" "$tmp/apps/ruda" - - >/dev/null 2>&1; T=$((T + 60)); }
+run; run; run
+i=0; while [ $i -lt 12 ]; do hung; i=$((i + 1)); done
+check "2-1. 끊겨도 30분에 2번까지만" 2 "$(called 'compose restart cloudflared')"
+check "2-1.   누적 횟수도 남음" 2 "$(cat "$tmp/state/cf_ruda.total")"
 
 # ---- 3. 그만둔다는 로그는 한 번만 ----
 reset

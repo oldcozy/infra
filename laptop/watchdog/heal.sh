@@ -143,10 +143,11 @@ cf_one() {
         [ -f "$f.held" ] || say "$app cloudflared가 아직 못 붙음($how) - $((WINDOW / 60))분 안에 이미 ${MAX_TIMES}번 다시 켜서 더 하지 않음. 직접 봐 주세요"
         : > "$f.held"
       else
-        rc=0
-        (cd "$dir" && timeout 120 docker compose restart cloudflared >/dev/null 2>&1) || rc=$?
+        # 다시 켜기 "전에" 적는다: watchdog이 heal.sh 전체를 HEAL_MAX_SEC초로 끊으므로, 켜는 중에 끊겨도 30분 2번 한도가 지켜지게
         echo "$NOW" >> "$f.restarts"
         echo $(($(num "$f.total") + 1)) > "$f.total"
+        rc=0
+        (cd "$dir" && timeout 45 docker compose restart cloudflared >/dev/null 2>&1) || rc=$?
         rm -f "$f.bad_since" "$f.held"
         if [ "$rc" = 0 ]; then
           say "$app cloudflared가 Cloudflare에 $((secs / 60))분 넘게 못 붙음($how, WSL 바깥 연결은 정상) → cloudflared만 다시 켬"
@@ -218,10 +219,11 @@ rn_one() {
       why="$((WINDOW / 60))분 안에 이미 ${MAX_TIMES}번 다시 켜서 더 하지 않음. 직접 봐 주세요"
     fi
     if [ -z "$why" ]; then
-      rc=0
-      timeout 60 systemctl restart "$svc" >/dev/null 2>&1 || rc=$?
+      # 다시 켜기 "전에" 적는다(위 cloudflared와 같은 까닭)
       echo "$NOW" >> "$f.restarts"
       echo $(($(num "$f.total") + 1)) > "$f.total"
+      rc=0
+      timeout 30 systemctl restart "$svc" >/dev/null 2>&1 || rc=$?
       rm -f "$f.held"
       if [ "$rc" = 0 ]; then
         say "러너 $name이 GitHub에 $((secs / 60))분 넘게 못 붙음(_diag에 ERR만, WSL→GitHub은 정상) → 러너 서비스만 다시 켬($svc)"
