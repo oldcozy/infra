@@ -37,6 +37,10 @@ services:
       - |
         set -eu
         umask 077
+        if [ -z "$${ALERT_SMTP_USER:-}" ] || [ -z "$${ALERT_SMTP_PASSWORD:-}" ] || [ -z "$${ALERT_TO:-}" ]; then
+          echo "알림 메일 설정이 비어 있습니다: monitor/.env에 ALERT_SMTP_USER·ALERT_SMTP_PASSWORD·ALERT_TO를 채우고 docker compose up -d alertmanager 를 다시 실행하세요. (그동안 대기)" >&2
+          exec sleep infinity
+        fi
         printf '%s' "$$ALERT_SMTP_PASSWORD" > /tmp/smtp_pass
         sed -e "s|__ALERT_SMTP_USER__|$$ALERT_SMTP_USER|g" \
             -e "s|__ALERT_FROM__|$${ALERT_FROM:-$$ALERT_SMTP_USER}|g" \
@@ -44,9 +48,9 @@ services:
             /etc/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml
         exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --web.listen-address=:9093
     environment:
-      ALERT_SMTP_USER: ${ALERT_SMTP_USER:?monitor/.env에 ALERT_SMTP_USER(Gmail 주소)를 넣어 주세요}
-      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:?monitor/.env에 ALERT_SMTP_PASSWORD(Gmail 앱 비밀번호)를 넣어 주세요}
-      ALERT_TO: ${ALERT_TO:?monitor/.env에 ALERT_TO(받는 주소)를 넣어 주세요}
+      ALERT_SMTP_USER: ${ALERT_SMTP_USER:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+      ALERT_TO: ${ALERT_TO:-}
       ALERT_FROM: ${ALERT_FROM:-}
     volumes:
       - ./alertmanager/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro

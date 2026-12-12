@@ -157,7 +157,7 @@ scp -i ~/.ssh/oci-infra.key monitor/alertmanager/alertmanager.yml.tmpl monitor/a
 **③ 올리기 (서버)**
 ```
 cd ~/infra/monitor
-docker compose config -q && echo 설정OK     # .env 빈 칸이 있으면 여기서 멈춤
+docker compose config -q && echo 설정OK     # .env의 ALERT_* 가 비어도 통과한다(아래 참고)
 docker compose up -d
 docker compose ps                            # alertmanager Up, prometheus Up
 docker compose logs --tail 20 alertmanager   # "Listening on :9093" 이 보이면 정상
@@ -165,6 +165,8 @@ curl -s http://127.0.0.1:9090/api/v1/rules | head -c 300   # 규칙이 읽혔는
 curl -s http://127.0.0.1:9090/api/v1/alertmanagers          # activeAlertmanagers 에 alertmanager:9093
 ```
 Prometheus 설정만 다시 읽힐 때는 `curl -X POST http://127.0.0.1:9090/-/reload`.
+
+`.env`의 `ALERT_SMTP_USER`·`ALERT_SMTP_PASSWORD`·`ALERT_TO`가 비어 있어도 compose 명령(ps·logs·다른 서비스 up)은 멈추지 않는다. 이때 alertmanager는 "알림 메일 설정이 비어 있습니다" 안내 한 줄을 로그에 남기고 대기만 하고(재시작 반복 없음), Prometheus는 알림 보내기 실패만 로그에 남기고 나머지는 정상이다. `.env`를 채운 뒤 `docker compose up -d alertmanager`로 다시 띄우면 된다.
 
 **④ 시험 메일 (서버)** — 가짜 알림 하나를 보낸다. 1~2분 안에 받은편지함(스팸함도)에 `[알림] 시험알림` 메일이 와야 한다.
 ```
