@@ -3712,8 +3712,8 @@
     },
     {
       "type": "stat",
-      "title": "WSL 바깥 꼬임 (분째)",
-      "description": "Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿은 채 이어진 분. 5분이면 watchdog이 WSL을 다시 켠다(진행 중 작업·배포 표시·멈춤 표시 규칙 그대로, 다시 켠 뒤 1시간은 같은 까닭으로 또 안 켬).",
+      "title": "WSL 바깥 꼬임 (분째 · 다시 켜기 쉼)",
+      "description": "분째: Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿은 채 이어진 분. 5분이면 watchdog이 WSL을 다시 켠다(진행 중 작업·배포 표시·멈춤 표시 규칙 그대로). 쉼(분): 바깥 꼬임으로 다시 켠 뒤 같은 까닭으로 또 켜지 않는 남은 분. 다시 켤 때마다 60→120→240분으로 늘고, 바깥 연결이 1시간 이어서 정상이면 60분으로 되돌린다.",
       "id": 62,
       "datasource": {
         "type": "prometheus",
@@ -3734,6 +3734,15 @@
           "expr": "laptop_watchdog_outbound_fail_streak{job=\"laptop\"}",
           "legendFormat": "분째",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_watchdog_outbound_hold_minutes{job=\"laptop\"}",
+          "legendFormat": "쉼(분)",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -3761,7 +3770,32 @@
           },
           "unit": "none"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "쉼(분)"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 1.0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {

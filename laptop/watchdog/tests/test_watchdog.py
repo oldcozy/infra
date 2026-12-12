@@ -116,8 +116,9 @@ class Box:
             OUTBOUND_CONNECT_SEC="2",
             OUTBOUND_MAX_SEC="3",
         )
-        for k in ("OUTBOUND_WSL_AFTER", "OUTBOUND_WSL_HOLD", "OUTBOUND_WSL_RESTART", "HEAL_CLOUDFLARED", "HEAL_RUNNER",
-                  "RUNNER_ROOT", "RUNNER_NAMES"):
+        for k in ("OUTBOUND_WSL_AFTER", "OUTBOUND_WSL_HOLD", "OUTBOUND_WSL_HOLD_MAX", "OUTBOUND_WSL_HOLD_RESET",
+                  "OUTBOUND_WSL_RESTART", "HEAL_CLOUDFLARED", "HEAL_RUNNER", "HEAL_MAX_SEC", "RUNNER_ROOT", "RUNNER_NAMES",
+                  "WSL_COOLDOWN"):
             self.env.pop(k, None)
         # 루다 연결 상태 주소는 config.cmd에 기본값이 있다 → 시험에서는 로컬 서버로 돌린다(기본 응답: 붙어 있음)
         self.env["RUDA_AGENT_STATUS"] = base + "/ruda-status"
@@ -1082,7 +1083,7 @@ class OutboundTest(Base):
         # gh=1 cf=1 배포표시=0 cf켜기=1 러너켜기=1, 러너 폴더·이름, 앱 폴더(My GPT는 설치 전 → "-"), root로
         self.assertIn('heal.sh 1 1 0 1 1 "/home/young/actions-runner" "infra,ruda,sseobom,mygpt" "/fake/ruda" "/fake/sseobom" "-"', heal[0])
         self.assertIn("-u root", heal[0])
-        self.assertIn("timeout 90", heal[0])
+        self.assertIn("timeout 35", heal[0])  # 한 회차가 1분을 넘지 않게(12-12 검토)
 
     def test_wsl_tangle_5_minutes_restarts_wsl_then_holds(self):
         """Windows는 셋 다 닿는데 WSL은 둘 못 닿음: 4분까지는 안 함, 5분에 WSL 다시 켬, 그 뒤 같은 까닭으로는 1시간 안 켬"""
@@ -1114,6 +1115,45 @@ class OutboundTest(Base):
         self.assertEqual(len(b.calls("--shutdown")), 1)
         self.assertEqual(self.count("동안은 또 켜지 않음"), 1)
         self.assertEqual(self.count("WSL 바깥 연결 안 됨("), 2)
+        self.assertEqual(self.count("60분 동안은 같은 까닭으로 또 켜지 않음(다음은 120분"), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_hold_minutes"], str(60 - 12))
+
+    def test_tangle_hold_doubles_then_resets_after_normal_hour(self):
+        """12-12 메인 결정: 바깥 꼬임으로 다시 켠 뒤 쉬는 시간은 60→120→240분, 그 뒤 240분.
+        바깥 연결이 1시간 이어서 정상이면 60분으로 되돌림. 시험에서는 3→6→6분, 4분 정상으로 줄여 본다"""
+        b = self.b
+        b.env.update(OUTBOUND_WSL_AFTER="2", OUTBOUND_WSL_HOLD="3", OUTBOUND_WSL_HOLD_MAX="6",
+                     OUTBOUND_WSL_HOLD_RESET="4", WSL_COOLDOWN="1")
+        b.touch("wsl_out", "000 000 200")
+
+        def until_restart(limit):
+            before = len(b.calls("--shutdown"))
+            for _ in range(limit):
+                b.run()
+                if len(b.calls("--shutdown")) > before:
+                    return int(b.prom()["laptop_watchdog_outbound_hold_minutes"])
+            self.fail(f"{limit}분 안에 WSL을 다시 켜지 않음")
+
+        self.assertEqual(until_restart(3), 3)
+        self.assertEqual(until_restart(5), 6)
+        self.assertEqual(until_restart(8), 6)  # 최대값에서 멈춤
+        self.assertEqual(self.count("바깥 꼬임으로 WSL을 다시 켜므로 6분 동안은 같은 까닭으로 또 켜지 않음(다음은 6분"), 2)
+        # 정상 3분 → 꼬임 1분(이어짐이 끊김) → 정상 3분: 아직 되돌리지 않음
+        b.touch("wsl_out", "200 200 200")
+        b.run(times=3)
+        b.touch("wsl_out", "000 000 200")
+        b.run()
+        b.touch("wsl_out", "200 000 200")  # 1곳만 못 닿음은 정상으로 센다
+        b.run(times=3)
+        self.assertEqual(self.count("처음 값(3분)으로 되돌림"), 0)
+        b.run()
+        self.assertEqual(self.count("WSL 바깥 연결이 4분 이어서 정상 → 바깥 꼬임으로 다시 켠 뒤 쉬는 시간을 처음 값(3분)으로 되돌림"), 1)
+        b.run(times=2)
+        self.assertEqual(self.count("처음 값(3분)으로 되돌림"), 1)  # 한 번만
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_hold_minutes"], "0")
+        b.touch("wsl_out", "000 000 200")
+        self.assertEqual(until_restart(3), 3)
+        self.assertEqual(len(b.calls("--shutdown")), 4)
 
     def test_recovers_at_4_minutes_and_counts_again(self):
         b = self.b
