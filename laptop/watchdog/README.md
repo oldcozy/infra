@@ -11,8 +11,10 @@
 | `wsl-bg.cmd` | `wsl.exe`를 뒤에서 돌려, 굳어도 watchdog이 기다리다 포기할 수 있게 하는 도우미 | watchdog이 부름 |
 | `app-up.sh` | 앱 컨테이너 다시 띄우기(`docker compose up -d --no-build` + `restart`). **빌드는 하지 않는다.** 이미지가 없으면 끝 코드 3으로 그만둠 | watchdog이 부름(WSL, root) |
 | `busy-count.sh` | 진행 중 Aside·워커 작업 수(루다 `jobs.status='running'`, 써봄 `python -m app.ops busy` → 없으면 SQL) | watchdog·배포가 부름(WSL, root) |
+| `outbound-check.sh` | WSL 안에서 바깥 주소 셋에 `curl -4`로 붙어 보고 HTTP 코드를 한 줄로(못 닿으면 000) | watchdog이 부름(WSL, 1분) |
+| `heal.sh` | cloudflared·러너만 꼬였을 때 그것만 다시 켬(`docker compose restart cloudflared`, `systemctl restart <러너 서비스>`). 지표·로그 줄을 watchdog에 돌려줌 | watchdog이 부름(WSL, root, 1분) |
 | `agents-memory.ps1` | `memory.log` 한 줄, 연결기 꺼져 있으면 켬, 연결기 python 수, `agents.prom` | 5분 ("infra 메모리·연결기") |
-| `tests/` | 이 PC에서 돌리는 시험(가짜 `wsl`·`tasklist`, 로컬 HTTP) | 손으로 |
+| `tests/` | 이 PC에서 돌리는 시험(가짜 `wsl`·`tasklist`, 로컬 HTTP, 가짜 `docker`·`nsenter`·`systemctl`) | 손으로 |
 
 중요한 부분(WSL 살리기)은 cmd + `curl.exe`로 썼다(노트북 PowerShell이 잘 안 켜질 때도 돌게). 프로세스 명령줄·메모리를 읽는 부분만 PowerShell로 나눴다. 이쪽이 실패해도 WSL 살리기에는 영향이 없다.
 `host-check.cmd`는 작업 스케줄러에 따로 등록하지 않는다(파일만 받으면 적용되게 watchdog이 부른다).
@@ -69,6 +71,24 @@ del C:\ProgramData\infra-deploy\watchdog.pause
        - 이미지가 없는 앱은 WSL을 다시 켜도 낫지 않으므로(다른 앱만 끊긴다) **12분이 지나도 WSL 다시 켜기를 청하지 않는다.** 30분마다(`NOWSL_RETRY_EVERY`) 다시 보고, 이미지가 생겼으면 띄운다. 로그는 처음 한 번만.
        - 띄우기에 실패하면 로그에 `컨테이너 다시 띄우기 실패(app-up.sh 코드 N)`: 5 `up` 실패, 6 `restart` 실패, 7 docker 응답 없음. 이때는 예전처럼 12분에 WSL 다시 켜기로 간다.
    - **12분**: 그래도 안 되면 **WSL 다시 켜기**.
+4-2. **바깥 연결**(12-12 넣음. 12-12 10:44 WSL 바깥 통로(virtioproxy)가 꼬여 cloudflared 502·1033, 러너 4개 오프라인, My GPT Codex가 끊겼는데 Windows 인터넷은 멀쩡했다. watchdog은 앱 health만 봐서 못 잡았다. HANDOFF 5-9):
+   - 매 회차 **Windows**(`curl.exe -4`)와 **WSL 안**(`outbound-check.sh`, `curl -4`, 셋을 동시에)에서 같은 주소 셋에 붙어 본다: `https://api.github.com`, `https://api.openai.com`, `https://cloudflare.com/cdn-cgi/trace`(`config.cmd`의 `OUTBOUND_1~3_URL`). HTTP 코드가 나오면 닿은 것(401·421도), `000`이면 못 닿음. 시간 제한은 붙기 3초·전체 5초.
+   - **Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿음**이 **5분 연속**(`OUTBOUND_WSL_AFTER`)이면 WSL 바깥 통로 꼬임으로 보고 **기존 WSL 다시 켜기 길**(아래 5번)로 보낸다: 멈춤 표시·배포 표시면 하지 않고, 진행 중 작업을 기다리고, 다시 켠 뒤 5분(`WSL_COOLDOWN`)은 세지 않는다. 로그: 첫 회 `WSL 바깥 연결 안 됨(… github Windows 200·WSL 000, …) - 지켜봄`, 5분째 `WSL 바깥 통로 꼬임으로 봄(virtioproxy, 12-12와 같음) … → WSL 다시 켜기로`, 그리고 `WSL 다시 켬: WSL 바깥 통로 꼬임 5분, …`.
+   - **이 까닭으로 다시 켠 뒤 60분**(`OUTBOUND_WSL_HOLD`)은 같은 까닭으로 또 켜지 않는다(로그 한 줄 "…동안은 또 켜지 않음. 직접 봐 주세요"). 다시 켜도 안 풀리는 꼬임이면 세 앱만 10분마다 끊기기 때문이다. 배정서에 없던 값이라 작업자가 넣었다 — 바꾸려면 `config.local.cmd`.
+   - **Windows도 못 닿는 곳이 있으면** 노트북·공유기 인터넷 문제다 → **아무것도 하지 않고** 로그 한 줄(`노트북 인터넷 문제로 보고 아무것도 하지 않음`, 돌아오면 `노트북 바깥 연결 돌아옴`). Windows가 하나라도 못 닿으면 꼬임으로 세지 않는다.
+   - WSL 쪽 결과를 못 읽은 회차(출력 없음)는 판단하지 않고 처음부터 센다. 끄려면 `OUTBOUND_WSL_RESTART=0`(재기·로그만).
+   - 지표: `laptop_outbound_ok{side="windows|wsl",target="github|openai|cloudflare"}`(1/0, WSL을 못 읽으면 -1), `laptop_watchdog_outbound_fail_streak`(분), `laptop_watchdog_outbound_wsl_restarts_total`.
+4-3. **cloudflared·러너만 꼬임**(`heal.sh`, WSL root, 12-12 넣음): 4-2에서 WSL을 다시 켤 참이 아닐 때만 부른다(다시 켜면 같이 풀린다). 멈춤·배포 표시 동안은 부르지 않는다. **WSL은 끄지 않고, 빌드하지 않는다.**
+   - **cloudflared**: WSL 바깥 연결이 정상(WSL→cloudflare 닿음, 못 닿는 곳 1곳 이하)인데 어느 앱의 cloudflared가 Cloudflare에 연결을 못 잡은 채 **3분 넘게** 이어지면 그 앱만 `docker compose restart cloudflared`(앱 폴더는 `RUDA_DIR`·`SSEOBOM_DIR`·`MYGPT_DIR`, My GPT 설치 전이면 안 봄).
+     - 연결 판단(조사해 고름): **(가) 메트릭 먼저** — 앱 compose를 바꾸지 않고 읽는다. cloudflared는 `--metrics`가 없으면 컨테이너 안 `127.0.0.1:20241`(차 있으면 ~20245)에 메트릭을 연다. cloudflared 이미지에는 셸·curl이 없어서 `docker exec`로는 못 읽으므로, WSL root가 컨테이너 PID로 그 네트워크에 들어가(`nsenter -t <PID> -n`) WSL의 `curl`로 `/metrics`를 읽고 `cloudflared_tunnel_ha_connections`(보통 4)를 본다. 0이면 안 붙음. **(나) 못 읽으면 로그** — `docker compose logs --since 3m cloudflared`에서 마지막 `Registered tunnel connection` 뒤에 `ERR` 줄이 있으면 안 붙음(로그가 조용하면 붙어 있는 것으로 봄). 앱 compose는 고치지 않았다.
+     - WSL 바깥이 막힌 동안·배포 표시가 있으면 세지 않고, 풀린 뒤 3분을 다시 센다(12-12: 바깥이 돌아온 뒤에도 QUIC 연결이 스스로 안 살아났다).
+   - **러너**: WSL→`api.github.com`이 정상인데 러너가 GitHub에 못 붙은 채 **5분 넘게** 이어지면 그 러너 서비스만 `systemctl restart actions.runner.<저장소>.<이름>.service`. 서비스 이름은 러너 폴더의 `.service`(`svc.sh install`이 만든 파일)에서 읽는다(없으면 로그만).
+     - 판단: `RUNNER_ROOT`(기본 `/home/young/actions-runner`)/`<infra|ruda|sseobom|mygpt>`/`_diag/Runner_*.log`의 가장 새 파일에서 `ERR` 줄이 5분 안 간격으로 이어진 지 5분이 넘고, 마지막 ERR가 5분 안이며, 그 뒤로 다시 붙었다는 줄(`Runner reconnected`·`Listening for Jobs`·`Running job:`)이 없을 때. 12-12 실제 기록은 `RunnerServer` ERR `TimeoutException`만 이어졌다. 러너는 ERR 뒤에 "Sleeping … before retrying" 같은 INFO 줄을 쓰므로 "마지막 줄이 ERR인가"로는 못 가린다.
+     - **작업을 돌리는 중인 러너는 건드리지 않는다**: 그 러너 폴더의 `bin/Runner.Worker`가 떠 있거나 배포 중 표시가 있으면(오래돼 watchdog이 무시한 표시라도) 건너뛰고 로그 한 줄.
+   - 둘 다 **30분에 최대 2번**(넘으면 로그 한 줄 "…더 하지 않음. 직접 봐 주세요", 다시 붙으면 "다시 붙음"). 다시 켤 때마다 로그 한 줄(`ruda cloudflared가 Cloudflare에 3분 넘게 못 붙음(연결 0개, 메트릭, …) → cloudflared만 다시 켬`, `러너 ruda이 GitHub에 6분 넘게 못 붙음(…) → 러너 서비스만 다시 켬(…)`).
+   - 끄려면 `HEAL_CLOUDFLARED=0`·`HEAL_RUNNER=0`(재기·로그만). 상태 파일은 WSL `/var/lib/infra-watchdog/`(다시 켠 시각 등). 2분 넘게 안 불렸으면(멈춤 등) 이어지던 "안 됨" 시각을 버리고 새로 센다.
+   - watchdog은 `heal.sh` 출력의 `LOG ` 줄을 `watchdog.log`에, 나머지(지표)를 `watchdog.prom`에 붙인다. 끝 줄 `END`가 없으면(중간에 끊김) 지표를 버리고 로그 한 줄(바뀔 때만). 부르지 않은 회차에는 지난 누적 횟수(`_total`)만 남긴다.
+   - 지표: `laptop_cloudflared_ok{app}`(1/0/-1), `laptop_cloudflared_connections{app}`(모르면 -1), `laptop_watchdog_cloudflared_restarts_total{app}`, `laptop_runner_ok{runner}`(1/0/-1 로그 없음), `laptop_runner_error_seconds{runner}`, `laptop_runner_busy{runner}`, `laptop_watchdog_runner_restarts_total{runner}`.
 5. **WSL 다시 켜기 전 진행 중 작업 기다림**: `busy-count.sh`로 루다·써봄의 진행 중 작업 수를 센다. 써봄은 앱 명령 `docker compose exec -T backend python -m app.ops busy`(안 되면 `worker`)의 숫자 줄을 먼저 쓰고, 그 명령이 없는 옛 버전이면 SQL로 센다(`trial_executions`는 `starting`·`running`). 1개 이상이면 기다린다(1분마다 다시 셈, 최대 30분). 30분이 지나도 안 끝나면 다시 켜고 로그에 남긴다. 숫자를 못 읽은 앱(-1: 컨테이너 꺼짐·표 바뀜)은 0으로 본다(써봄 deploy.ps1과 같음).
 6. 기록: `watchdog.prom`(그라파나 "watchdog" 줄), `%LOCALAPPDATA%\infra-watchdog\watchdog.log`(일이 있을 때만 한 줄). 그다음 `host-check.cmd`를 부른다.
 
@@ -107,7 +127,7 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 2. **연결기가 서버에 안 붙음**(PID는 살아 있음. 12-02 써봄이 이 경우): 루다는 주소가 생겨 지금 숫자·로그를 낸다(써봄은 주소가 생긴 뒤). `laptop_agent_connected 0`이 5분 이어짐 + 앱 health는 200(서버는 살아 있음) + 진행 중 작업 0 + 배포·멈춤 표시 없음 → 1번과 같은 방법으로 다시 켬. 서버가 내려가 있는 동안에는 하지 않는다(연결기 탓이 아님).
 3. **연결기 겹침**: `laptop_agent_processes`가 2 이상으로 10분 이어짐 + 진행 중 작업 0 + 배포·멈춤 표시 없음 → PID 파일에 적힌 번호가 **아닌** 연결기 python만 끔(`taskkill /PID`). 루다·써봄 연결기는 PID 파일이 바뀌면 스스로 물러나게 돼 있으므로(끝 코드 3), 10분이 지나도 남은 것만 대상.
 4. **Aside 꺼짐**: 이미 들어 있다(`ASIDE_AUTOSTART=1`로 켬). 위 조건 참고.
-모두 `wsl --shutdown`과는 상관없는 조치다(그 판단은 watchdog.cmd의 3·4·5번 규칙뿐).
+모두 `wsl --shutdown`과는 상관없는 조치다(그 판단은 watchdog.cmd의 3·4·4-2·5번 규칙뿐).
 
 ### 앱이 알려 주는 연결 상태
 "PID는 살아 있는데 서버에 안 붙음"과 "Aside 로그인 풀림"은 바깥에서 알 수 없어서 앱이 알려 준다. 주소는 `config.cmd`의 `RUDA_AGENT_STATUS`·`SSEOBOM_AGENT_STATUS`(비어 있으면 안 봄).
@@ -147,6 +167,11 @@ del C:\ProgramData\infra-deploy\watchdog.pause
 | `laptop_watchdog_wsl_state`, `laptop_watchdog_wsl_ok` | | WSL 켜짐(1)/꺼짐(0)/모름(-1), 응답함(1)/없음(0)/안 봄(-1) |
 | `laptop_watchdog_wsl_up_fail_streak`, `laptop_watchdog_wsl_starts_total` | | WSL 켜기 연속 실패, 꺼진 WSL을 켠 횟수 |
 | `laptop_watchdog_health_fails_total` | `app` | 실패한 health 회차 수(깜빡임 포함) |
+| `laptop_outbound_ok` | `side="windows"`/`"wsl"`, `target` | 바깥 주소에 닿음(1)/못 닿음(0)/WSL 쪽 못 읽음(-1) |
+| `laptop_watchdog_outbound_fail_streak`, `laptop_watchdog_outbound_wsl_restarts_total` | | WSL 바깥 꼬임 연속 분, 그 까닭으로 WSL을 다시 켠 횟수 |
+| `laptop_cloudflared_ok`, `laptop_cloudflared_connections` | `app` | cloudflared가 붙어 있음(1/0/-1), 연결 수(모르면 -1) |
+| `laptop_runner_ok`, `laptop_runner_error_seconds`, `laptop_runner_busy` | `runner` | 러너가 GitHub에 붙어 있음(1/0/-1), ERR만 이어진 초, 작업 중 |
+| `laptop_watchdog_cloudflared_restarts_total`, `laptop_watchdog_runner_restarts_total` | `app` / `runner` | 그것만 다시 켠 횟수 |
 
 알림 규칙으로 쓸 식(알림 채널이 정해지면 `monitor/`에 넣는다):
 ```
@@ -161,6 +186,10 @@ laptop_watchdog_image_missing == 1                                # 이미지 �
 laptop_watchdog_fail_streak{app="mygpt"} >= 5                     # My GPT가 안 됨(WSL은 안 끄므로 사람이 봐야 함)
 laptop_watchdog_paused == 1                                       # 멈춤 표시를 잊음 (for: 3h)
 laptop_watchdog_wsl_up_fail_streak >= 2                           # WSL을 못 켜는 중
+laptop_outbound_ok{side="wsl"} == 0                               # WSL에서 바깥에 못 닿음 (for: 5m)
+laptop_cloudflared_ok == 0                                        # cloudflared가 안 붙음(자동으로 못 풀었음) (for: 10m)
+laptop_runner_ok == 0                                             # 러너가 GitHub에 안 붙음 (for: 15m)
+increase(laptop_watchdog_cloudflared_restarts_total[30m]) >= 2    # cloudflared를 30분에 두 번 다시 켬(한도)
 ```
 
 ## 써봄 watchdog과 달라진 점
@@ -229,8 +258,9 @@ python laptop\watchdog\tests\test_watchdog.py
 sh laptop/watchdog/tests/busy_count_test.sh
 ```
 - **CI에서도 돈다**(`.github/workflows/ci.yml`): `busy_count_test.sh`는 ubuntu 러너에서, `test_watchdog.py`는 "watchdog 시험(Windows)"(windows-latest)에서. Windows 쪽은 실패해도 전체를 막지 않고 경고만 낸다(영어 Windows라 이 PC·노트북과 날짜 꼴·코드페이지가 달라서). 12-03 CI #1에서 실패했고, 영어 Windows에서 틀리는 것으로 확인된 한 곳(로그의 날짜 꼴을 한국어 꼴로 견주던 시험)과 느린 러너에서 걸릴 수 있는 기다림 시간(3초 → 8초)을 고쳤다. **실패 기록을 직접 보지는 못했으므로** 다음 CI에서도 실패하면 그 작업의 "시험 돌리기" 단계 기록(FAIL·ERROR 덩어리)이 필요하다.
-- `test_watchdog.py`(Windows, 파이썬 3.9 이상, 5~6분): `WSL_EXE`를 `tests\fake-wsl.cmd`로, `TASKLIST_EXE`를 `tests\fake-tasklist.cmd`로 바꾸고 로컬 HTTP 서버를 health 주소로 써서 `watchdog.cmd`를 회차마다 실제로 돌린다. **작업 스케줄러처럼 매번 새 콘솔(숨김)**에서 돌리므로 코드페이지 문제도 걸린다. 스크립트가 화면에 한 글자라도 내면 실패로 본다. 하나만 돌리기: `python laptop\watchdog\tests\test_watchdog.py WatchdogTest.test_pause_flag`
+- `test_watchdog.py`(Windows, 파이썬 3.9 이상, 10분쯤. CI에서는 12-10에 7~8분이었고 12-12에 바깥 연결 시험을 더함): `WSL_EXE`를 `tests\fake-wsl.cmd`로, `TASKLIST_EXE`를 `tests\fake-tasklist.cmd`로 바꾸고 로컬 HTTP 서버를 health 주소로 써서 `watchdog.cmd`를 회차마다 실제로 돌린다. **작업 스케줄러처럼 매번 새 콘솔(숨김)**에서 돌리므로 코드페이지 문제도 걸린다. 스크립트가 화면에 한 글자라도 내면 실패로 본다. 하나만 돌리기: `python laptop\watchdog\tests\test_watchdog.py WatchdogTest.test_pause_flag`
 - `busy_count_test.sh`(Git Bash나 WSL): 가짜 `docker`로 `busy-count.sh`를 돌린다.
+- `heal_test.sh`(WSL·Linux, CI ubuntu): 가짜 `docker`·`nsenter`·`curl`·`systemctl`·`pgrep`으로 `heal.sh`·`outbound-check.sh`를 돌린다. 시각은 `HEAL_NOW`로 1분씩 넘긴다.
 - 가짜 `wsl`의 행동은 임시 폴더의 파일로 정한다(`running` = 켜져 있음, `start_mode` = ok/fail/hang, `busy` 등. `fake-wsl.cmd` 머리말 참고).
 
 시험하는 경우:
@@ -239,6 +269,8 @@ sh laptop/watchdog/tests/busy_count_test.sh
 - My GPT(12-03): 운영 폴더 없음 → 4회차 동안 로그·`docker`·WSL 안 확인·`mygpt` 지표 모두 없음(`laptop_app_installed 0`만) / 설치됨·정상 → 지표 생김 / 안 됨(WSL 안에서도) → 3분에 `my-gpt` 컨테이너만, 14분까지 `--shutdown` 0번·`busy-count.sh` 0번, 정한 간격마다 컨테이너만 한 번씩 더 / My GPT만 중계 꼬임 → 13분 동안 아무것도 안 함(로그 한 줄) / 루다 중계 꼬임은 My GPT가 있어도 예전처럼 WSL 다시 켬 / 배포 표시·멈춤 표시 중에는 My GPT도 안 건드림.
 
 - 빌드 안 함(12-03): 이미지 없음 → `app-up.sh` 끝 코드 3 → 로그 한 줄·`image_missing 1`·컨테이너 다시 띄운 횟수 0, 14분까지 `--shutdown` 0번, 이미지가 생기면 다음 차례에 띄움 / 띄우기 실패(코드 5) → 로그 / My GPT 폴더만 있고 `.env` 없음 → 조용히 건너뜀 / `.env`는 있고 이미지 없음 → 로그 한 줄뿐 / watchdog 쪽 스크립트에 `--no-build` 없는 `up`이나 빌드 명령이 없는지(글자 검사).
+- 바깥 연결·heal(12-12, `OutboundTest`): 정상 → 로그 없음·지표 여섯 줄·`heal.sh 1 1 0 1 1 …`(root, `timeout 90`) / Windows OK·WSL 둘 실패 → 4분까지 안 켬, 5분에 WSL 다시 켬(그 회차엔 heal.sh 안 부름), 다시 켠 뒤 5분 안 셈, 1시간 안에는 또 안 켬(로그 한 줄) / 4분에 돌아오면 처음부터 / Windows도 실패 → 아무것도 안 함(로그 한 줄·돌아옴 한 줄) / Windows 하나만 실패 → 안 켬 / 진행 중 작업 기다림 / 배포 표시·멈춤 표시 → `outbound-check.sh`·`heal.sh` 안 부름, 없어진 뒤 5분 다시 셈 / `OUTBOUND_WSL_RESTART=0` → 로그만 / WSL 쪽 못 읽음 → 안 셈·heal 안 부름 / heal 인자(gh·cf·오래된 배포 표시·설정·My GPT 폴더) / WSL 다시 켜기를 기다리는 동안 heal 안 부름 / heal 출력 → 로그·지표, 멈춤 중에는 누적 횟수만, END 없는 출력은 버림(로그 한 번).
+- `heal_test.sh`: cloudflared 연결 0 → 3회차까지 안 켬·4회차(3분)에 그 앱만 restart, 30분에 2번까지(그만둔다는 로그 한 번), 30분 지나면 다시 / WSL 바깥 막힘·배포 표시·`HEAL_CLOUDFLARED=0` → 안 켬, 풀린 뒤 3분 다시 셈 / 오래 안 불림 → 처음부터 / 메트릭 못 읽음 → 로그(마지막 등록 뒤 ERR → 안 붙음, ERR 뒤 등록 → 붙음, 조용함 → 붙음) / 컨테이너·폴더 없음 / 러너 ERR 6분째 → 그 러너만 `systemctl restart`, 4분째·끝난 ERR·다시 붙은 줄 뒤 → 안 켬, `Runner.Worker` 있음·WSL→GitHub 실패·배포 표시·`HEAL_RUNNER=0`·`.service` 없음 → 안 켬, 30분 2번 / 출력 형식(지표 줄·`!`·`%` 없음) / `outbound-check.sh`(`-4`, 시간 제한, 000).
 - `app_up_test.sh`(Git Bash나 WSL, 가짜 `docker`): 이미지 다 있음 → `up -d --no-build` + `restart` / 하나 없음 → 3, `up` 안 부름 / docker 응답 없음 → 7 / 이미지 목록 못 읽음(옛 compose) → `--no-build`로 그냥 띄움 / `up` 실패 5 / `restart` 실패 6 / 폴더 없음 4. `test_watchdog.py`가 `sh`가 있으면 이 시험과 `busy_count_test.sh`도 같이 돌린다(CI의 Windows 러너 포함).
 
 2026-12-03 결과(이 PC): `test_watchdog.py` 52개 통과, `app_up_test.sh` 17개 통과, `busy_count_test.sh` 8개 통과. 실제 `tasklist`·`dir`·`wsl -l -q`(읽기만)로도 이 PC에서 값이 맞게 나왔다.
@@ -252,5 +284,6 @@ D:\prod\infra\laptop\inside-check.cmd
 ```
 - `host.prom`: `laptop_disk_measured{volume="C:"} 1`·`{volume="D:"} 1`, `laptop_disk_free_bytes`가 실제 남은 공간과 비슷, `laptop_agent_pid_alive` 둘 다 1, `laptop_agent_connected{app="ruda"} 1`·`{app="sseobom"} 1`(-1이면 주소가 응답하지 않는 것: 서버가 내려갔거나 주소가 바뀜), `laptop_agent_logged_out_services{app="sseobom"} 0`(1 이상이면 Aside에서 그 서비스에 다시 로그인), `laptop_aside_processes{image="Aside.exe"}`가 Aside를 켜 둔 동안 1 이상(19쯤).
 - `watchdog.prom`: `laptop_watchdog_wsl_state 1`(**-1이면 "켜져 있는지 묻기"가 이 노트북에서 안 되는 것** → monitor 담당에게 알림. 그때도 예전 규칙대로는 돈다), `laptop_watchdog_wsl_ok 1`, `laptop_watchdog_paused 0`.
+- 바깥 연결·heal(12-12 넣음, **실제 노트북에서 아직 확인 안 함**): `findstr "outbound cloudflared runner" C:\ProgramData\infra-metrics\watchdog.prom`에서 `laptop_outbound_ok` 여섯 줄이 모두 1, `laptop_cloudflared_ok` 앱마다 1·`laptop_cloudflared_connections` 4쯤(**-1이면 메트릭을 못 읽어 로그로 보는 것** → `wsl -d Ubuntu -u root --exec sh -c "command -v nsenter"`로 nsenter가 있는지 보고 monitor 담당에게 알림), `laptop_runner_ok` 넷 다 1(-1이면 `_diag` 로그를 못 찾은 것: `RUNNER_ROOT` 확인). `.service` 파일이 있는지: `wsl -d Ubuntu --exec sh -c "cat /home/young/actions-runner/*/.service"`.
 - `inside-check.cmd`를 손으로 돌렸을 때 **화면에 아무 글자도 안 나오면** 정상(주석이 명령으로 읽히던 문제가 없는 것). `watchdog.cmd`는 손으로 돌리지 않는다(스케줄러 것과 겹침).
 - Aside 자동 켜기를 켜기 전에(사용자가 정한 뒤): Aside를 닫고 `conhost.exe --headless cmd.exe /c start "" "C:\Program Files\Aside\Application\Aside.exe"`를 실행해 **보이는 창으로 뜨는지** 본다.

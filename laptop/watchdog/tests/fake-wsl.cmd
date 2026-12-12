@@ -8,10 +8,14 @@ rem   busy         busy-count.sh 출력(기본 "0 0")
 rem   in_ruda, in_sseobom, in_mygpt   WSL 안 health 코드(주소에 in/ruda·in/sseobom·in/mygpt가 들어 있을 때. 기본 200)
 rem   df_free      df가 내는 남은 바이트(없으면 df 실패)
 rem   up_rc        app-up.sh(컨테이너 다시 띄우기)의 끝 코드(기본 0. 3이면 이미지 없음: 이미지 이름을 한 줄 낸다)
+rem   wsl_out      outbound-check.sh(WSL 안 바깥 연결)의 출력(기본 "200 200 200". 000이면 못 닿음)
+rem   heal_out     heal.sh(cloudflared·러너만 다시 켜기)의 출력(기본 "END" 한 줄. LOG 줄·지표 줄을 넣어 본다)
 setlocal EnableExtensions
 >> "%FAKE_DIR%\calls.log" echo %*
 if "%~1"=="-l" goto list
 if "%~1"=="--shutdown" goto shutdown
+echo %* | findstr /c:"outbound-check.sh" >nul && goto outbound
+echo %* | findstr /c:"heal.sh" >nul && goto heal
 echo %* | findstr /c:"/bin/true" >nul && goto ping
 echo %* | findstr /c:"busy-count.sh" >nul && goto busy
 echo %* | findstr /c:"app-up.sh" >nul && goto appup
@@ -54,6 +58,14 @@ if "%MODE%"=="hang" (
     exit /b 1
 )
 type nul > "%FAKE_DIR%\running"
+exit /b 0
+
+:outbound
+if exist "%FAKE_DIR%\wsl_out" (type "%FAKE_DIR%\wsl_out") else (echo 200 200 200)
+exit /b 0
+
+:heal
+if exist "%FAKE_DIR%\heal_out" (type "%FAKE_DIR%\heal_out") else (echo END)
 exit /b 0
 
 :busy

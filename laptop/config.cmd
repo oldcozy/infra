@@ -78,6 +78,39 @@ if not defined WSL_START_SEC set "WSL_START_SEC=120"
 if not defined WSL_SHUTDOWN_WAIT_SEC set "WSL_SHUTDOWN_WAIT_SEC=10"
 if not defined WSL_STATE_SEC set "WSL_STATE_SEC=20"
 
+rem ---- 바깥 연결(watchdog.cmd, 12-12 장애 뒤에 더함) ----
+rem 매 회차 Windows(curl.exe -4)와 WSL 안(curl -4, outbound-check.sh)에서 같은 바깥 주소 셋에 붙어 본다. HTTP 코드가 나오면 닿은 것(000이면 못 닿음).
+rem 12-12 10:44 WSL 바깥 통로(virtioproxy)가 꼬여 cloudflared·러너·My GPT가 끊겼는데 Windows 쪽은 멀쩡했다(HANDOFF 5-9).
+rem   1번은 GitHub(러너 판단에 씀), 3번은 Cloudflare(cloudflared 판단에 씀). 주소에는 ? * , ; = 와 빈칸을 넣지 않는다(cmd for가 나눔)
+if not defined OUTBOUND_1_NAME set "OUTBOUND_1_NAME=github"
+if not defined OUTBOUND_1_URL set "OUTBOUND_1_URL=https://api.github.com"
+if not defined OUTBOUND_2_NAME set "OUTBOUND_2_NAME=openai"
+if not defined OUTBOUND_2_URL set "OUTBOUND_2_URL=https://api.openai.com"
+if not defined OUTBOUND_3_NAME set "OUTBOUND_3_NAME=cloudflare"
+if not defined OUTBOUND_3_URL set "OUTBOUND_3_URL=https://cloudflare.com/cdn-cgi/trace"
+rem 붙기 제한 초, 전체 제한 초(주소 하나마다)
+if not defined OUTBOUND_CONNECT_SEC set "OUTBOUND_CONNECT_SEC=3"
+if not defined OUTBOUND_MAX_SEC set "OUTBOUND_MAX_SEC=5"
+rem "Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿음"이 이 분 동안 이어지면 WSL 바깥 통로 꼬임으로 보고 WSL 다시 켜기로 보낸다
+rem   (진행 중 작업 기다림·배포 표시·멈춤 표시·다시 켠 뒤 쉼은 다른 WSL 다시 켜기와 같다). Windows도 못 닿으면 노트북 인터넷 문제라 아무것도 안 함
+if not defined OUTBOUND_WSL_AFTER set "OUTBOUND_WSL_AFTER=5"
+rem 이 까닭으로 WSL을 다시 켠 뒤 이 분 동안은 같은 까닭으로 또 켜지 않는다(다시 켜도 안 풀리는 꼬임이면 앱만 자꾸 끊기므로. 로그만)
+if not defined OUTBOUND_WSL_HOLD set "OUTBOUND_WSL_HOLD=60"
+rem 0이면 WSL 바깥 꼬임을 재고 로그만 남긴다(WSL 다시 켜기로 보내지 않음)
+if not defined OUTBOUND_WSL_RESTART set "OUTBOUND_WSL_RESTART=1"
+
+rem ---- cloudflared·러너만 꼬임(heal.sh, WSL root) ----
+rem WSL 바깥 연결은 정상인데 앱 cloudflared가 3분 넘게 Cloudflare에 못 붙으면 그 앱만 docker compose restart cloudflared,
+rem WSL→GitHub은 정상인데 러너가 5분 넘게 GitHub에 못 붙으면(작업 중이 아닐 때) 그 러너 서비스만 systemctl restart. 둘 다 30분에 2번까지.
+rem 0이면 재기·로그만 한다(다시 켜지 않음)
+if not defined HEAL_CLOUDFLARED set "HEAL_CLOUDFLARED=1"
+if not defined HEAL_RUNNER set "HEAL_RUNNER=1"
+rem 러너 폴더(WSL 경로)와 이름(쉼표로). 이름마다 <폴더>/<이름>/_diag/Runner_*.log와 .service(svc.sh install이 만든 서비스 이름)를 본다
+if not defined RUNNER_ROOT set "RUNNER_ROOT=/home/young/actions-runner"
+if not defined RUNNER_NAMES set "RUNNER_NAMES=infra,ruda,sseobom,mygpt"
+rem heal.sh 전체를 기다리는 최대 초(docker가 안 답해도 watchdog이 늦어지지 않게)
+if not defined HEAL_MAX_SEC set "HEAL_MAX_SEC=90"
+
 rem ---- 디스크 남은 공간(host-check.cmd) ----
 rem 볼 드라이브 글자(빈칸으로 나눔)와 드라이브마다 기준(GB). 이보다 적으면 watchdog.log에 한 줄(DISK_WARN_EVERY분에 한 번).
 rem 배포 전 확인 기준(ci-cd/deploy.sh)이 C 10GB·D 20GB라서 그보다 먼저 알리게 C 15·D 30으로 둔다
