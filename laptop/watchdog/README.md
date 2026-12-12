@@ -260,7 +260,7 @@ sh laptop/watchdog/tests/busy_count_test.sh
 - **CI에서도 돈다**(`.github/workflows/ci.yml`): `busy_count_test.sh`는 ubuntu 러너에서, `test_watchdog.py`는 "watchdog 시험(Windows)"(windows-latest)에서. Windows 쪽은 실패해도 전체를 막지 않고 경고만 낸다(영어 Windows라 이 PC·노트북과 날짜 꼴·코드페이지가 달라서). 12-03 CI #1에서 실패했고, 영어 Windows에서 틀리는 것으로 확인된 한 곳(로그의 날짜 꼴을 한국어 꼴로 견주던 시험)과 느린 러너에서 걸릴 수 있는 기다림 시간(3초 → 8초)을 고쳤다. **실패 기록을 직접 보지는 못했으므로** 다음 CI에서도 실패하면 그 작업의 "시험 돌리기" 단계 기록(FAIL·ERROR 덩어리)이 필요하다.
 - `test_watchdog.py`(Windows, 파이썬 3.9 이상, 10분쯤. CI에서는 12-10에 7~8분이었고 12-12에 바깥 연결 시험을 더함): `WSL_EXE`를 `tests\fake-wsl.cmd`로, `TASKLIST_EXE`를 `tests\fake-tasklist.cmd`로 바꾸고 로컬 HTTP 서버를 health 주소로 써서 `watchdog.cmd`를 회차마다 실제로 돌린다. **작업 스케줄러처럼 매번 새 콘솔(숨김)**에서 돌리므로 코드페이지 문제도 걸린다. 스크립트가 화면에 한 글자라도 내면 실패로 본다. 하나만 돌리기: `python laptop\watchdog\tests\test_watchdog.py WatchdogTest.test_pause_flag`
 - `busy_count_test.sh`(Git Bash나 WSL): 가짜 `docker`로 `busy-count.sh`를 돌린다.
-- `heal_test.sh`(WSL·Linux, CI ubuntu): 가짜 `docker`·`nsenter`·`curl`·`systemctl`·`pgrep`으로 `heal.sh`·`outbound-check.sh`를 돌린다. 시각은 `HEAL_NOW`로 1분씩 넘긴다.
+- `heal_test.sh`(WSL·Linux, CI ubuntu. `test_watchdog.py`는 이것을 부르지 않는다: Windows Git Bash에서 2분을 넘김): 가짜 `docker`·`nsenter`·`curl`·`systemctl`·`pgrep`으로 `heal.sh`·`outbound-check.sh`를 돌린다. 시각은 `HEAL_NOW`로 1분씩 넘긴다.
 - 가짜 `wsl`의 행동은 임시 폴더의 파일로 정한다(`running` = 켜져 있음, `start_mode` = ok/fail/hang, `busy` 등. `fake-wsl.cmd` 머리말 참고).
 
 시험하는 경우:

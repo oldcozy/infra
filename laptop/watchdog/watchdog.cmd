@@ -444,8 +444,10 @@ if "!mygpt_absent!"=="0" set "H_MYGPT=%MYGPT_DIR%"
 set "HF=%STATE_DIR%\heal.out"
 del "%HF%" >nul 2>&1
 call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%HERE%" --exec timeout %HEAL_MAX_SEC% sh heal.sh %H_GH% %H_CF% %H_DEP% %HEAL_CLOUDFLARED% %HEAL_RUNNER% "%RUNNER_ROOT%" "%RUNNER_NAMES%" "%RUDA_DIR%" "%SSEOBOM_DIR%" "%H_MYGPT%" > "%HF%" 2>nul
-findstr /x /c:"END" "%HF%" >nul 2>&1
-if errorlevel 1 (
+rem 끝 표시 줄이 있는지: findstr /x는 LF 줄끝(heal.sh 출력)에서 맞지 않아 for /f로 본다(12-12 Windows CI에서 확인)
+set "HEAL_END=0"
+for /f "usebackq delims=" %%l in ("%HF%") do if "%%l"=="END" set "HEAL_END=1"
+if "!HEAL_END!"=="0" (
     if !heal_bad!==0 call :log "heal.sh 결과를 못 읽음(끝 표시 없음) - cloudflared·러너 확인을 이번에는 건너뜀"
     set "heal_bad=1"
     exit /b 0

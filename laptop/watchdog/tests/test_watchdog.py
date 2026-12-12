@@ -1310,7 +1310,9 @@ class StaticTest(unittest.TestCase):
         sh = shutil.which("sh")
         if not sh:
             self.skipTest("sh 없음")
-        for name in ("watchdog/tests/app_up_test.sh", "watchdog/tests/busy_count_test.sh", "watchdog/tests/heal_test.sh",
+        # heal_test.sh는 여기서 돌리지 않는다: heal.sh는 WSL(Linux)에서만 돌고, Windows Git Bash에서는 프로세스를 많이 띄워
+        # 2분을 넘겼다(12-12 CI). CI ubuntu 작업("heal.sh 시험")과 WSL에서 sh laptop/watchdog/tests/heal_test.sh로 돈다
+        for name in ("watchdog/tests/app_up_test.sh", "watchdog/tests/busy_count_test.sh",
                      "wsl-metrics/tests/wsl_metrics_test.sh"):
             done = subprocess.run([sh, f"laptop/{name}"], cwd=REPO, capture_output=True, timeout=120)
             out = done.stdout.decode("utf-8", "replace")
