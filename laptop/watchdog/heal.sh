@@ -15,9 +15,13 @@
 #   cloudflared: 연결이 0인 채 CF_BAD_SEC초(3분) 넘게 이어지면 그 앱만 `docker compose restart cloudflared`
 #     연결 수는 먼저 cloudflared 메트릭(cloudflared_tunnel_ha_connections)을 읽는다. 앱 compose를 바꾸지 않으려고
 #     컨테이너의 네트워크 안으로 들어가(nsenter -n) 기본 메트릭 주소(127.0.0.1:20241~20245)를 WSL의 curl로 부른다.
-#     못 읽으면 `docker compose logs --since 3m cloudflared`에서 마지막 "Registered tunnel connection" 뒤에 ERR만 있는지 본다.
+#     못 읽으면 `docker compose logs --since 3m cloudflared`에서 마지막 "Registered tunnel connection" 뒤에 edge·터널 연결 오류
+#     (CF_EDGE_ERR_RE)가 있는지 본다. 앱 쪽 오류(origin에 못 닿음·요청 실패, CF_ORIGIN_ERR_RE)는 터널 연결과 상관없어 세지 않는다.
 #   러너: _diag/Runner_*.log(가장 새 것)에서 ERR 줄이 RN_ERR_GAP초 안 간격으로 이어진 지 RN_BAD_SEC초(5분) 넘고
-#     그 뒤로 다시 붙었다는 줄이 없으면 그 러너 서비스만 `systemctl restart`. Runner.Worker(작업 중)가 있으면 건드리지 않는다.
+#     그 뒤로 다시 붙었다는 줄이 없으면 그 러너 서비스만 `systemctl restart`. Runner.Worker(작업 중)가 있으면 건드리지 않는다
+#     (pgrep이 없거나 실패해 모를 때도 건드리지 않는다).
+#   시간: watchdog이 heal.sh 전체를 HEAL_MAX_SEC초(35초)로 끊는다(한 회차가 1분을 넘지 않게). 안쪽 명령 제한은 그보다 짧고,
+#     다시 켠 횟수는 다시 켜기 "전에" 적는다(끊겨도 30분 2번 한도가 지켜지게).
 #   둘 다 같은 것을 CF_WINDOW초(30분)에 CF_MAX번(2번)까지만. 다시 켤 때마다 로그 한 줄.
 # 이 스크립트는 WSL을 끄지 않는다(wsl --shutdown 판단은 watchdog.cmd 한 곳). 빌드하지 않는다. 컨테이너는 cloudflared만 건드린다.
 # 기준 값은 아래 환경변수로 바꿀 수 있다(시험용. 노트북에서는 기본값).
@@ -41,6 +45,9 @@ CF_PORTS=${CF_METRICS_PORTS:-20241 20242 20243 20244 20245}
 CF_LOG_SINCE=${CF_LOG_SINCE:-3m}
 RN_BAD_SEC=${RN_BAD_SEC:-300}
 RN_ERR_GAP=${RN_ERR_GAP:-300}
+# cloudflared 로그에서 "터널이 Cloudflare에 못 붙음"으로 셀 줄과, 그중에서도 빼는 앱 쪽 오류(origin=앱 컨테이너)
+CF_EDGE_ERR_RE=${CF_EDGE_ERR_RE:-Failed to dial to edge|Serve tunnel error|Unable to establish connection|Connection terminated|[Ff]ailed to serve|failed to connect to edge|Retrying connection}
+CF_ORIGIN_ERR_RE=${CF_ORIGIN_ERR_RE:-Unable to reach the origin service|Request failed|originService|error proxying request}
 # 러너가 다시 붙었다는 줄(이 뒤의 ERR만 센다). 정확한 글은 러너 버전마다 다를 수 있어 몇 가지를 같이 본다
 RN_OK_RE=${RN_OK_RE:-Runner reconnected|Listening for Jobs|Running job:}
 MAX_TIMES=${HEAL_MAX_TIMES:-2}
@@ -98,14 +105,14 @@ cf_state() {
   CONN=-1
   METHOD=0
   BAD=-1
-  cid=$(cd "$dir" 2>/dev/null && timeout 20 docker compose ps -q cloudflared 2>/dev/null | head -n 1)
+  cid=$(cd "$dir" 2>/dev/null && timeout 6 docker compose ps -q cloudflared 2>/dev/null | head -n 1)
   [ -n "$cid" ] || return 0
-  pid=$(timeout 10 docker inspect -f '{{.State.Pid}}' "$cid" 2>/dev/null)
+  pid=$(timeout 4 docker inspect -f '{{.State.Pid}}' "$cid" 2>/dev/null)
   v=
   case $pid in ''|*[!0-9]*|0) ;; *)
     if command -v nsenter >/dev/null 2>&1; then
       for p in $CF_PORTS; do
-        v=$(timeout 6 nsenter -t "$pid" -n curl -s -m 3 "http://127.0.0.1:$p/metrics" 2>/dev/null |
+        v=$(timeout 3 nsenter -t "$pid" -n curl -s -m 2 "http://127.0.0.1:$p/metrics" 2>/dev/null |
           awk '$1 ~ /^cloudflared_tunnel_ha_connections(\{.*\})?$/ { n += $2; hit = 1 } END { if (hit) printf "%d", n }')
         [ -n "$v" ] && break
       done
@@ -118,10 +125,15 @@ cf_state() {
     if [ "$v" -gt 0 ]; then BAD=0; else BAD=1; fi
     return 0
   fi
-  # 메트릭을 못 읽음 → 로그. 마지막 "Registered tunnel connection" 뒤에 ERR가 있으면 안 붙음. 로그가 조용하면 붙어 있는 것으로 본다
-  out=$(cd "$dir" 2>/dev/null && timeout 20 docker compose logs --no-color --since "$CF_LOG_SINCE" cloudflared 2>/dev/null) || return 0
+  # 메트릭을 못 읽음 → 로그. 마지막 "Registered tunnel connection" 뒤에 edge·터널 연결 오류가 있으면 안 붙음.
+  # 앱 쪽 오류(Unable to reach the origin service 등)는 터널은 붙어 있다는 뜻이라 세지 않는다. 로그가 조용하면 붙어 있는 것으로 본다
+  out=$(cd "$dir" 2>/dev/null && timeout 6 docker compose logs --no-color --since "$CF_LOG_SINCE" cloudflared 2>/dev/null) || return 0
   METHOD=2
-  st=$(printf '%s\n' "$out" | awk '/Registered tunnel connection/ { s = "ok"; next } / ERR / { s = "bad" } END { print s }')
+  st=$(printf '%s\n' "$out" | awk -v edge="$CF_EDGE_ERR_RE" -v origin="$CF_ORIGIN_ERR_RE" '
+    /Registered tunnel connection/ { s = "ok"; next }
+    $0 ~ origin { next }
+    $0 ~ edge { s = "bad" }
+    END { print s }')
   if [ "$st" = bad ]; then BAD=1; else BAD=0; fi
 }
 
@@ -147,7 +159,7 @@ cf_one() {
         echo "$NOW" >> "$f.restarts"
         echo $(($(num "$f.total") + 1)) > "$f.total"
         rc=0
-        (cd "$dir" && timeout 45 docker compose restart cloudflared >/dev/null 2>&1) || rc=$?
+        (cd "$dir" && timeout 25 docker compose restart cloudflared >/dev/null 2>&1) || rc=$?
         rm -f "$f.bad_since" "$f.held"
         if [ "$rc" = 0 ]; then
           say "$app cloudflared가 Cloudflare에 $((secs / 60))분 넘게 못 붙음($how, WSL 바깥 연결은 정상) → cloudflared만 다시 켬"
@@ -197,8 +209,20 @@ rn_one() {
   f="$STATE/rn_$name"
   secs=$(rn_err_secs "$d")
   case $secs in ''|*[!0-9-]*) secs=-1 ;; esac
+  # 작업 중인지: 먼저 이 러너 폴더의 Runner.Worker, 없으면 경로 없이 한 번 더(폴더를 링크로 부르는 등 경로가 다를 수 있음).
+  # pgrep이 없거나 실패(끝 코드 2 이상)하면 모르는 것 → 작업 중으로 보고 건드리지 않는다
   busy=0
-  if pgrep -f "$d/bin/Runner.Worker" >/dev/null 2>&1; then busy=1; fi
+  if ! command -v pgrep >/dev/null 2>&1; then
+    busy=1
+  else
+    pgrep -f "$d/bin/Runner.Worker" >/dev/null 2>&1
+    prc=$?
+    if [ "$prc" = 1 ]; then
+      pgrep -f "Runner.Worker" >/dev/null 2>&1
+      prc=$?
+    fi
+    [ "$prc" = 1 ] || busy=1
+  fi
   ok=1
   [ "$secs" -lt 0 ] && ok=-1
   [ "$secs" -ge "$RN_BAD_SEC" ] && ok=0
@@ -206,7 +230,7 @@ rn_one() {
     svc=$(head -n 1 "$d/.service" 2>/dev/null | tr -d '\r')
     why=
     if [ "$gh" != 1 ]; then why=skip
-    elif [ "$busy" = 1 ]; then why="작업을 돌리는 중(Runner.Worker 있음)이라 건드리지 않음"
+    elif [ "$busy" = 1 ]; then why="작업을 돌리는 중(Runner.Worker 있음, 또는 pgrep으로 못 봄)이라 건드리지 않음"
     elif [ "$deploying" = 1 ]; then why="배포 중 표시가 있어 건드리지 않음"
     elif [ "$rn_on" != 1 ]; then why="자동으로 다시 켜기는 설정으로 꺼 둠(HEAL_RUNNER). 직접 봐 주세요"
     else
@@ -223,7 +247,7 @@ rn_one() {
       echo "$NOW" >> "$f.restarts"
       echo $(($(num "$f.total") + 1)) > "$f.total"
       rc=0
-      timeout 30 systemctl restart "$svc" >/dev/null 2>&1 || rc=$?
+      timeout 25 systemctl restart "$svc" >/dev/null 2>&1 || rc=$?
       rm -f "$f.held"
       if [ "$rc" = 0 ]; then
         say "러너 $name이 GitHub에 $((secs / 60))분 넘게 못 붙음(_diag에 ERR만, WSL→GitHub은 정상) → 러너 서비스만 다시 켬($svc)"
@@ -269,7 +293,7 @@ block laptop_cloudflared_ok gauge "1 cloudflared connected to Cloudflare, 0 not,
 block laptop_watchdog_cloudflared_restarts_total counter "Times the watchdog restarted only the app cloudflared." "$m_cftot"
 block laptop_runner_error_seconds gauge "Seconds the runner diag log has shown only errors (0 fine, -1 no log)." "$m_rnerr"
 block laptop_runner_ok gauge "1 runner talks to GitHub, 0 stuck on errors, -1 unknown." "$m_rnok"
-block laptop_runner_busy gauge "1 while the runner is running a job (Runner.Worker)." "$m_rnbusy"
+block laptop_runner_busy gauge "1 while a runner job may be running (Runner.Worker seen, or pgrep could not tell)." "$m_rnbusy"
 block laptop_watchdog_runner_restarts_total counter "Times the watchdog restarted only one runner service." "$m_rntot"
 echo END
 exit 0

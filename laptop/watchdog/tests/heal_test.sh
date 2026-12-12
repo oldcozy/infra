@@ -7,6 +7,7 @@
 #   noctr_<폴더이름>     있으면 그 앱에 cloudflared 컨테이너가 없음
 #   restart_rc           docker compose restart의 끝 코드(기본 0)
 #   worker               pgrep이 찾을 글(이 글이 들어간 Runner.Worker가 돌고 있음)
+#   pgrep_rc             있으면 pgrep이 이 끝 코드로 끝남(2 = pgrep 자체 실패)
 #   curl_<번호>          outbound-check.sh에서 주소 끝이 /<번호>인 곳의 HTTP 코드(없으면 000)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,8 +50,11 @@ exit 0
 EOF
 cat > "$tmp/bin/pgrep" <<'EOF'
 #!/bin/sh
+echo "pgrep $*" >> "$CALLS"
+[ -f "$FAKE/pgrep_rc" ] && exit "$(cat "$FAKE/pgrep_rc")"
 [ -f "$FAKE/worker" ] || exit 1
-case "$*" in *"$(cat "$FAKE/worker")"*) echo 123; exit 0 ;; esac
+pat=; for a in "$@"; do pat=$a; done
+case "$(cat "$FAKE/worker")" in *"$pat"*) echo 123; exit 0 ;; esac
 exit 1
 EOF
 cat > "$tmp/bin/curl" <<'EOF'
@@ -195,6 +199,24 @@ check "7. 로그로도 3분 넘으면 켬" yes "$(has '못 붙음(로그에 연�
 check "7.   루다만" 1 "$(called 'compose restart cloudflared @ruda')"
 check "7.   compose 파일은 안 바꿈(up·build 없음)" 0 "$(called 'compose up')"
 
+# ---- 7-1. 로그 방식은 edge·터널 연결 오류만 센다(앱 쪽 오류는 뺀다. 12-12 검토) ----
+reset
+printf '%s\n' "cloudflared-1  | 2026-12-12T01:40:00Z INF Registered tunnel connection connIndex=0" \
+  "cloudflared-1  | 2026-12-12T01:44:58Z ERR Unable to reach the origin service. The service may be down error=\"dial tcp 172.18.0.3:8100: connect: connection refused\" originService=http://app:8100" \
+  "cloudflared-1  | 2026-12-12T01:44:58Z ERR Request failed error=\"Unable to reach the origin service\" connIndex=0" \
+  "cloudflared-1  | 2026-12-12T01:44:59Z ERR some other error" > "$FAKE/cflog_ruda"
+printf '%s\n' "cloudflared-1  | 2026-12-12T01:40:00Z INF Registered tunnel connection connIndex=0" \
+  "cloudflared-1  | 2026-12-12T01:44:58Z ERR Serve tunnel error error=\"timeout: no recent network activity\" connIndex=0" > "$FAKE/cflog_app"
+printf '%s\n' "cloudflared-1  | 2026-12-12T01:44:58Z ERR Unable to establish connection with Cloudflare edge error=\"DialContext error\"" \
+  "cloudflared-1  | 2026-12-12T01:44:59Z INF Retrying connection in up to 2s connIndex=0" > "$FAKE/cflog_my-gpt"
+run
+check "7-1. 앱 쪽 오류(origin·Request failed)·다른 ERR → 붙음" 1 "$(metric 'laptop_cloudflared_ok{app="ruda"}')"
+check "7-1. Serve tunnel error → 안 붙음" 0 "$(metric 'laptop_cloudflared_ok{app="sseobom"}')"
+check "7-1. Unable to establish connection → 안 붙음" 0 "$(metric 'laptop_cloudflared_ok{app="mygpt"}')"
+run; run; run
+check "7-1. 앱 쪽 오류만 있는 루다는 안 켬" 0 "$(called 'compose restart cloudflared @ruda')"
+check "7-1. 연결 오류인 써봄은 켬" 1 "$(called 'compose restart cloudflared @app')"
+
 # ---- 8. 컨테이너 없음·앱 폴더 없음 ----
 reset
 touch "$FAKE/noctr_ruda"
@@ -254,6 +276,23 @@ check "9. 작업 중(Runner.Worker) → 안 건드림" 0 "$(called 'systemctl')"
 check "9.   로그(작업 중)" yes "$(has '작업을 돌리는 중' "$out")"
 check "9.   busy 1" 1 "$(metric 'laptop_runner_busy{runner="mygpt"}')"
 rm -f "$FAKE/worker"
+# pgrep이 실패(끝 코드 2)하면 작업 중인지 모름 → 건드리지 않는다
+echo 2 > "$FAKE/pgrep_rc"; run
+check "9. pgrep 실패 → 안 건드림" "0 1" "$(called 'systemctl') $(metric 'laptop_runner_busy{runner="mygpt"}')"
+rm -f "$FAKE/pgrep_rc"
+# 경로가 다르게 보이는 Runner.Worker(링크 등): 경로 없이 한 번 더 찾아 건드리지 않는다
+echo "/srv/other-path/bin/Runner.Worker" > "$FAKE/worker"; run
+check "9. 경로 없이 찾은 Runner.Worker → 안 건드림" 0 "$(called 'systemctl')"
+check "9.   경로 없이 한 번 더 찾음" yes "$(grep -q '^pgrep -f Runner.Worker$' "$CALLS" && echo yes || echo no)"
+rm -f "$FAKE/worker"
+# pgrep이 없으면 → 건드리지 않는다(PATH에서 가짜 pgrep을 숨기고, 진짜 pgrep도 안 보이게 sh 등만 있는 폴더로)
+mkdir -p "$tmp/nopgrep"
+for t in sh awk cat date head ls tr grep mkdir rm mv timeout docker docker.real nsenter systemctl curl basename dirname tail; do
+  w=$(command -v "$t" 2>/dev/null) && ln -sf "$w" "$tmp/nopgrep/$t"
+done
+out=$(PATH="$tmp/nopgrep" HEAL_STATE_DIR="$tmp/state" HEAL_NOW=$T "$tmp/nopgrep/sh" "$heal" 1 1 0 1 1 "$tmp/runners" mygpt - - -)
+T=$((T + 60))
+check "9. pgrep 없음 → 안 건드림" "0 1" "$(called 'systemctl') $(metric 'laptop_runner_busy{runner="mygpt"}')"
 GH=0; run
 check "9. WSL→GitHub이 안 닿음 → 안 건드림(로그도 없음)" "0 no" "$(called 'systemctl') $(has 'LOG 러너' "$out")"
 GH=1; DEP=1; run
@@ -293,6 +332,14 @@ o=$(sh "$outb" 3 5)
 check "11. 주소 없음 → 빈 줄" "" "$o"
 echo xx > "$FAKE/curl_1"
 check "11. 이상한 답은 000" "000" "$(sh "$outb" 3 5 "https://x/1")"
+# 스스로 못 잼(임시 폴더를 못 만듦) → 아무것도 내지 않음(000을 내면 watchdog이 WSL 바깥 꼬임으로 셀 수 있음. 12-12 검토)
+check "11. mktemp 실패 → 빈 출력" "" "$(TMPDIR="$tmp/없는폴더" sh "$outb" 3 5 "https://x/1" "https://x/2" "https://x/3")"
+check "11. curl이 없음 → 빈 출력" "" "$(PATH="$tmp/빈폴더" "$tmp/nopgrep/sh" "$outb" 3 5 "https://x/1")"
+
+# ---- 12. 안쪽 시간 제한은 watchdog의 HEAL_MAX_SEC(35초)보다 짧다(끊기기 전에 끝나고 횟수가 남게. 12-12 검토) ----
+big=$(grep -o 'timeout [0-9][0-9]*' "$heal" | awk '$2 >= 35' | wc -l)
+check "12. heal.sh 안 timeout은 모두 35초보다 짧음" 0 "$big"
+check "12. config.cmd HEAL_MAX_SEC=35" 1 "$(grep -c 'set "HEAL_MAX_SEC=35"' "$here/../../config.cmd")"
 
 echo "결과: 통과 $pass, 실패 $fail"
 [ "$fail" -eq 0 ]

@@ -94,8 +94,12 @@ if not defined OUTBOUND_MAX_SEC set "OUTBOUND_MAX_SEC=5"
 rem "Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿음"이 이 분 동안 이어지면 WSL 바깥 통로 꼬임으로 보고 WSL 다시 켜기로 보낸다
 rem   (진행 중 작업 기다림·배포 표시·멈춤 표시·다시 켠 뒤 쉼은 다른 WSL 다시 켜기와 같다). Windows도 못 닿으면 노트북 인터넷 문제라 아무것도 안 함
 if not defined OUTBOUND_WSL_AFTER set "OUTBOUND_WSL_AFTER=5"
-rem 이 까닭으로 WSL을 다시 켠 뒤 이 분 동안은 같은 까닭으로 또 켜지 않는다(다시 켜도 안 풀리는 꼬임이면 앱만 자꾸 끊기므로. 로그만)
+rem 이 까닭으로 WSL을 다시 켠 뒤 이 분 동안은 같은 까닭으로 또 켜지 않는다(다시 켜도 안 풀리는 꼬임이면 앱만 자꾸 끊기므로. 로그만).
+rem   다시 켤 때마다 쉬는 시간을 두 배로 늘린다(60→120→240분, 그 뒤는 OUTBOUND_WSL_HOLD_MAX분 그대로. 12-12 메인 결정).
+rem   바깥 연결이 OUTBOUND_WSL_HOLD_RESET분 이어서 정상이면 다음 쉬는 시간을 다시 OUTBOUND_WSL_HOLD분으로 되돌린다
 if not defined OUTBOUND_WSL_HOLD set "OUTBOUND_WSL_HOLD=60"
+if not defined OUTBOUND_WSL_HOLD_MAX set "OUTBOUND_WSL_HOLD_MAX=240"
+if not defined OUTBOUND_WSL_HOLD_RESET set "OUTBOUND_WSL_HOLD_RESET=60"
 rem 0이면 WSL 바깥 꼬임을 재고 로그만 남긴다(WSL 다시 켜기로 보내지 않음)
 if not defined OUTBOUND_WSL_RESTART set "OUTBOUND_WSL_RESTART=1"
 
@@ -108,8 +112,8 @@ if not defined HEAL_RUNNER set "HEAL_RUNNER=1"
 rem 러너 폴더(WSL 경로)와 이름(쉼표로). 이름마다 <폴더>/<이름>/_diag/Runner_*.log와 .service(svc.sh install이 만든 서비스 이름)를 본다
 if not defined RUNNER_ROOT set "RUNNER_ROOT=/home/young/actions-runner"
 if not defined RUNNER_NAMES set "RUNNER_NAMES=infra,ruda,sseobom,mygpt"
-rem heal.sh 전체를 기다리는 최대 초(docker가 안 답해도 watchdog이 늦어지지 않게)
-if not defined HEAL_MAX_SEC set "HEAL_MAX_SEC=90"
+rem heal.sh 전체를 기다리는 최대 초(docker가 안 답해도 watchdog 한 회차가 1분을 넘지 않게. heal.sh 안쪽 제한은 이보다 짧다)
+if not defined HEAL_MAX_SEC set "HEAL_MAX_SEC=35"
 
 rem ---- 디스크 남은 공간(host-check.cmd) ----
 rem 볼 드라이브 글자(빈칸으로 나눔)와 드라이브마다 기준(GB). 이보다 적으면 watchdog.log에 한 줄(DISK_WARN_EVERY분에 한 번).
