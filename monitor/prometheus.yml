@@ -56,6 +56,9 @@ scrape_configs:
       - targets:
           - https://ruda.oldcozy.com/manifest.webmanifest
           - https://ruda.oldcozy.com/icon-192.png
+          # 12-12: Cloudflare Access 앱 health-public(public-files Bypass)로 로그인 없이 앱 안까지 닿는 확인 주소
+          - https://sseobom.oldcozy.com/api/healthz
+          - https://mygpt.oldcozy.com/health
     relabel_configs: *blackbox_relabel
 
   # Blackbox 자기 상태
