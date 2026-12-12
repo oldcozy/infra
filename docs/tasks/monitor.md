@@ -70,6 +70,11 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
   - 시험: `laptop/wsl-metrics/tests/wsl_metrics_test.sh` 24개(가짜 docker·getent·meminfo), `test_oci_retry.py` 22개(지표 8개 더함), `test_watchdog.py` StaticTest(대시보드 지표 이름·설명·색 기준, 위 sh 시험을 같이 돌림).
   - 노트북 반영(메인·사용자): ① infra main 합치기 → infra-sync로 `D:\prod\infra` 갱신(`agents-memory.ps1`·`oci_retry.py`는 이 걸로 저절로 반영. `oci-retry`는 다음 타이머 회차부터). ② 한 번만: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/wsl-metrics/install.sh` → `type C:\ProgramData\infra-metrics\wsl.prom`. ③ `oci-retry` 타이머는 보통 사용자로 도는데 그 사용자가 `/mnt/c/ProgramData/infra-metrics`에 쓸 수 있는지 확인(안 되면 `oci-retry.prom`이 안 생김, `laptop/oci-retry/README.md` "감시 지표"). ④ 감시 서버: 대시보드 `scp -i ~/.ssh/oci-infra.key monitor/grafana/dashboards/laptop.json ubuntu@161.33.153.205:infra/monitor/grafana/dashboards/`(1분 안에 저절로 읽음). Prometheus 설정은 바꿀 것 없음(job laptop이 textfile을 다 가져감).
   - 아직 모름: WSL 메모리 부족이 12-10 장애의 원인인지는 이 지표가 쌓여야 가릴 수 있음(추정일 뿐). `docker stats`의 한도는 한도를 안 건 컨테이너면 WSL 전체 메모리로 나옴.
+- [x] 12-12 장애 뒤 watchdog 바깥 연결 감시·자동 회복(배정 `infra-20261212-outbound-heal`, 이슈 #8, 클라우드 작업자. **실제 노트북 확인 안 함**): 12-12 10:44 WSL 바깥 통로(virtioproxy)가 꼬여 cloudflared 502·1033, 러너 4개 오프라인, My GPT Codex가 끊겼는데 Windows 인터넷은 멀쩡했다(HANDOFF 5-9). 규칙은 `laptop/watchdog/README.md` 4-2·4-3번.
+  - 바깥 연결: watchdog이 매분 Windows(`curl.exe -4`)와 WSL(`outbound-check.sh`)에서 github·openai·cloudflare에 붙어 봄 → `laptop_outbound_ok{side,target}`. Windows 셋 다 OK·WSL 둘 이상 실패가 5분이면 기존 WSL 다시 켜기 길(멈춤·배포 표시·진행 중 작업 기다림·다시 켠 뒤 5분 쉼 그대로). Windows도 실패면 로그만. 같은 까닭으로 다시 켠 뒤 60분은 또 안 켬(작업자가 더함, `OUTBOUND_WSL_HOLD`).
+  - cloudflared·러너만 꼬임: 새 `heal.sh`(WSL root). cloudflared 연결은 앱 compose를 안 바꾸고 `nsenter -n`으로 컨테이너 안 기본 메트릭(127.0.0.1:20241)의 `cloudflared_tunnel_ha_connections`를 읽고, 못 읽으면 `docker compose logs --since 3m`. 3분 넘게 0이면 그 앱만 `docker compose restart cloudflared`. 러너는 `_diag/Runner_*.log`의 ERR가 5분 넘게 이어지면(작업 중·배포 표시면 건너뜀) 그 서비스만 `systemctl restart`. 둘 다 30분 2번.
+  - 시험: `heal_test.sh`(66개, CI ubuntu에 넣음), `test_watchdog.py` `OutboundTest`(Windows, CI windows). 대시보드 새 줄 "바깥 연결·자동 조치"(칸 id 60~67).
+  - 노트북 반영 뒤 볼 것: `laptop_cloudflared_connections`가 -1이면 메트릭을 못 읽는 것(nsenter 없음·메트릭 포트 다름) → 로그 방식으로 도는지 확인. 러너 `.service` 파일이 있는지. 러너 재연결 줄(`Runner reconnected` 등)의 실제 글은 노트북 `_diag`로 확인 필요.
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.
