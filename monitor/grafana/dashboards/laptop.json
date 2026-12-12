@@ -3617,6 +3617,556 @@
     },
     {
       "type": "row",
+      "title": "바깥 연결·자동 조치 (12-12 장애 뒤에 더함. watchdog이 1분마다 잼)",
+      "id": 60,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 96
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "바깥 연결 (Windows / WSL)",
+      "description": "Windows(curl.exe -4)와 WSL 안(curl -4)에서 github·openai·cloudflare에 HTTP 코드가 나오는지. Windows는 됨인데 WSL만 안 됨이면 WSL 바깥 통로(virtioproxy) 꼬임(12-12 10:44). 둘 다 안 됨이면 노트북 인터넷 문제.",
+      "id": 61,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 10,
+        "x": 0,
+        "y": 97
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_outbound_ok{job=\"laptop\"}",
+          "legendFormat": "{{side}} {{target}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "안 됨",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "됨",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "모름",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "WSL 바깥 꼬임 (분째 · 다시 켜기 쉼)",
+      "description": "분째: Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿은 채 이어진 분. 5분이면 watchdog이 WSL을 다시 켠다(진행 중 작업·배포 표시·멈춤 표시 규칙 그대로). 쉼(분): 바깥 꼬임으로 다시 켠 뒤 같은 까닭으로 또 켜지 않는 남은 분. 다시 켤 때마다 60→120→240분으로 늘고, 바깥 연결이 1시간 이어서 정상이면 60분으로 되돌린다.",
+      "id": 62,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 10,
+        "y": 97
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_watchdog_outbound_fail_streak{job=\"laptop\"}",
+          "legendFormat": "분째",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_watchdog_outbound_hold_minutes{job=\"laptop\"}",
+          "legendFormat": "쉼(분)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1.0
+              },
+              {
+                "color": "red",
+                "value": 5.0
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "쉼(분)"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 1.0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "cloudflared (앱별)",
+      "description": "앱 cloudflared가 Cloudflare에 붙어 있는지(메트릭 cloudflared_tunnel_ha_connections, 못 읽으면 로그). WSL 바깥은 정상인데 3분 넘게 안 됨이면 그 앱 cloudflared만 다시 켠다(30분에 2번까지).",
+      "id": 63,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 14,
+        "y": 97
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_cloudflared_ok{job=\"laptop\"}",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "안 됨",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "됨",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "모름",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "러너 (GitHub에 붙음)",
+      "description": "러너 _diag 로그에 ERR만 이어지는지. WSL→GitHub은 정상인데 5분 넘게 안 됨이면 작업 중이 아닐 때 그 러너 서비스만 다시 켠다(30분에 2번까지). 모름 = 로그 없음.",
+      "id": 64,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 19,
+        "y": 97
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_runner_ok{job=\"laptop\"}",
+          "legendFormat": "{{runner}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "안 됨",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "됨",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "모름",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "바깥 연결 추이",
+      "description": "1 닿음, 0 못 닿음, -1 WSL 쪽을 못 읽음. side=wsl만 0으로 떨어지면 WSL 바깥 통로 꼬임.",
+      "id": 65,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 102
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_outbound_ok{job=\"laptop\"}",
+          "legendFormat": "{{side}} {{target}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "cloudflared 연결 수 · 러너 오류 이어진 초",
+      "description": "cloudflared 연결 수(보통 4, -1은 메트릭을 못 읽어 로그로 본 것), 러너 로그에 ERR만 이어진 초(300 넘으면 다시 켤 대상).",
+      "id": 66,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 102
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_cloudflared_connections{job=\"laptop\"}",
+          "legendFormat": "cloudflared {{app}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "laptop_runner_error_seconds{job=\"laptop\"}",
+          "legendFormat": "러너 {{runner}} 오류 초",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "자동 조치 (1시간)",
+      "description": "watchdog이 한 일: 바깥 꼬임으로 WSL 다시 켬, 앱 cloudflared만 다시 켬, 러너 서비스만 다시 켬. 자세한 까닭은 노트북 watchdog.log.",
+      "id": 67,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 102
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(laptop_watchdog_outbound_wsl_restarts_total{job=\"laptop\"}[1h])",
+          "legendFormat": "WSL 다시 켬(바깥 꼬임)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (app) (increase(laptop_watchdog_cloudflared_restarts_total{job=\"laptop\"}[1h]))",
+          "legendFormat": "cloudflared {{app}}",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (runner) (increase(laptop_watchdog_runner_restarts_total{job=\"laptop\"}[1h]))",
+          "legendFormat": "러너 {{runner}}",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "row",
       "title": "컨테이너별 자세히 (펼치기)",
       "id": 54,
       "collapsed": true,
@@ -3624,7 +4174,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 96
+        "y": 110
       },
       "panels": [
         {
@@ -3640,7 +4190,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 97
+            "y": 111
           },
           "targets": [
             {
@@ -3712,7 +4262,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 97
+            "y": 111
           },
           "targets": [
             {

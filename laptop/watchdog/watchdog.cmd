@@ -26,6 +26,11 @@ rem        3분 → WSL 안의 127.0.0.1 포트가 응답하면 Windows 중계 �
 rem              WSL 안에서도 응답 없으면 그 앱 컨테이너만 다시 띄움(app-up.sh: up -d --no-build, restart. **빌드는 하지 않는다**)
 rem              이미지가 없으면 띄우지 않고 로그만("이미지 없음, 배포가 처음 빌드함"). 그 앱 때문에 WSL을 다시 켜지도 않는다
 rem       12분 → WSL 다시 켜기로
+rem   4-2) 바깥 연결: Windows(curl.exe -4)와 WSL 안(outbound-check.sh, curl -4)에서 같은 바깥 주소 셋(github·openai·cloudflare)에 붙어 본다
+rem        Windows는 셋 다 닿는데 WSL은 둘 이상 못 닿음이 %OUTBOUND_WSL_AFTER%분 이어지면 WSL 바깥 통로(virtioproxy) 꼬임 → WSL 다시 켜기로(12-12 장애)
+rem        Windows도 못 닿으면 노트북 인터넷 문제라 로그만. 이 까닭으로 다시 켠 뒤 %OUTBOUND_WSL_HOLD%분은 같은 까닭으로 또 켜지 않는다
+rem        (다시 켤 때마다 60→120→240분으로 늘고 그 뒤 240분. 바깥 연결이 %OUTBOUND_WSL_HOLD_RESET%분 이어서 정상이면 60분으로 되돌림)
+rem   4-3) WSL 바깥은 정상인데 cloudflared·러너만 못 붙어 있으면 그것만 다시 켠다(heal.sh, WSL root. 30분에 2번까지. WSL은 끄지 않음)
 rem   5) WSL을 다시 켜야 하면 먼저 진행 중 Aside·워커 작업 수를 센다(busy-count.sh). 있으면 최대 30분 기다림
 rem   6) 상태를 watchdog.prom(그라파나)과 watchdog.log에 남기고, host-check.cmd(디스크·연결기 PID·Aside)를 부른다
 rem 연결기 켜기·memory.log는 agents-memory.ps1(5분마다)이 한다.
@@ -43,7 +48,7 @@ del /q "%STATE_DIR%\wsl-*.ok*" >nul 2>&1
 for %%f in ("%LOG%") do if %%~zf GTR 1048576 move /y "%LOG%" "%STATE_DIR%\watchdog.prev.log" >nul
 
 rem ---- 상태 읽기(파일 하나에 숫자 하나) ----
-set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal mygpt_fails mygpt_relay mygpt_ctr mygpt_alt mygpt_failtotal ruda_noimg sseobom_noimg mygpt_noimg"
+set "STATE_VARS=wsl_restarts wsl_starts wsl_up_fails wsl_wait cooldown pause_on pause_min deploy_pause deploy_stale busy_wait ruda_fails ruda_relay ruda_ctr ruda_alt ruda_failtotal sseobom_fails sseobom_relay sseobom_ctr sseobom_alt sseobom_failtotal mygpt_fails mygpt_relay mygpt_ctr mygpt_alt mygpt_failtotal ruda_noimg sseobom_noimg mygpt_noimg out_fails out_net out_hold out_restarts out_hold_next out_ok_min heal_bad"
 for %%v in (%STATE_VARS%) do call :load %%v
 rem 지난 회차에 본 표시 파일 시각(글자 그대로 비교만 하므로 날짜 형식·언어와 상관없음)
 set "deploy_mtime="
@@ -57,6 +62,11 @@ set "WSL_OK=1"
 rem WSL_STATE: 1 켜져 있음 / 0 꺼져 있음 / -1 모름(못 물어봄)
 set "WSL_STATE=-1"
 set "NEED_WSL="
+rem 바깥 연결: OUT_MEASURED 이번 회차에 쟀는지, OUT_REQ 바깥 꼬임 때문에 WSL 다시 켜기를 청했는지, HEAL_RAN heal.sh 결과를 읽었는지
+set "OUT_MEASURED=0"
+set "OUT_WSL_READ=0"
+set "OUT_REQ="
+set "HEAL_RAN=0"
 rem My GPT 운영 폴더나 그 안의 .env가 없으면(아직 설치 전) 그 앱은 없는 것으로 본다: 확인·로그·지표를 모두 건너뛴다
 rem (폴더만 받은 직후에는 .env도 이미지도 없다. 이미지가 있는지는 WSL을 불러야 알 수 있어 매분 보지 않고, 다시 띄울 때만 본다)
 set "mygpt_absent=0"
@@ -86,6 +96,7 @@ if exist "%PAUSE_FLAG%" (
     set "ruda_noimg=0"
     set "sseobom_noimg=0"
     set "mygpt_noimg=0"
+    set "out_fails=0"
     set "busy_wait=0"
     goto finish
 )
@@ -119,6 +130,7 @@ if exist "%DEPLOY_FLAG%" (
         set "ruda_fails=0"
         set "sseobom_fails=0"
         set "mygpt_fails=0"
+        set "out_fails=0"
         set "busy_wait=0"
         goto finish
     )
@@ -131,6 +143,7 @@ if exist "%DEPLOY_FLAG%" (
     set "deploy_mtime="
 )
 if !cooldown! GTR 0 set /a cooldown-=1
+if !out_hold! GTR 0 set /a out_hold-=1
 
 rem ---- 3) WSL 켜짐·굳음 확인 ----
 rem 지난번에 켜기를 실패했으면 wsl_wait분 쉰다. 그동안은 켜기(ping)도 하지 않는다(누가 손보는 중일 수 있고, 되풀이해도 소용없음).
@@ -180,6 +193,12 @@ call :check_app ruda RUDA
 call :check_app sseobom SSEOBOM
 if "!mygpt_absent!"=="0" call :check_app mygpt MYGPT
 
+rem ---- 4-2) 바깥 연결(Windows와 WSL 안에서 같은 주소) ----
+call :outbound
+
+rem ---- 4-3) cloudflared·러너만 꼬임 → 그것만 다시 켬(WSL을 다시 켤 참이면 안 함: 그것으로 같이 풀린다) ----
+if not defined NEED_WSL call :heal
+
 rem ---- 5) WSL 다시 켜기(진행 중 작업 기다림) ----
 if not defined NEED_WSL (
     set "busy_wait=0"
@@ -206,6 +225,7 @@ set "WHY=!NEED_WSL!"
 if !busy! GTR 0 set "WHY=!WHY! · 진행 중 작업 !busy!개를 %BUSY_MAX_WAIT%분 기다렸지만 안 끝남"
 if "!B_RUDA!"=="-1" set "WHY=!WHY! · 루다 작업 수 못 읽음"
 if "!B_SSEOBOM!"=="-1" set "WHY=!WHY! · 써봄 작업 수 못 읽음"
+if defined OUT_REQ call :out_hold_start
 call :restart_wsl "!WHY!"
 goto finish
 
@@ -330,6 +350,139 @@ set "IN=000"
 for /f %%c in ('%WSL_EXE% -d %WSL_DISTRO% --exec curl -s -o /dev/null -m %~1 -w "%%{http_code}" "%INURL%" 2^>nul') do set "IN=%%c"
 exit /b 0
 
+rem ---- 바깥 연결 ----
+rem Windows(curl.exe -4)와 WSL 안(outbound-check.sh)에서 OUTBOUND_1~3_URL에 붙어 본다. 결과: OW1~3·OL1~3(HTTP 코드, 못 닿으면 000),
+rem OUT_WIN_OK(Windows에서 닿은 수), OUT_WSL_FAIL(WSL에서 못 닿은 수), OUT_WSL_READ(WSL 쪽 결과를 읽었는지)
+rem 12-12 10:44: Windows는 멀쩡한데 WSL 바깥 통로(virtioproxy)만 목적지별로 막혀 cloudflared·러너·My GPT가 끊겼다(HANDOFF 5-9)
+:outbound
+set "OUT_MEASURED=1"
+set "OUT_WIN_OK=0"
+call :out_win 1
+call :out_win 2
+call :out_win 3
+set "OL1="
+set "OL2="
+set "OL3="
+for /f "tokens=1-3" %%a in ('%WSL_EXE% -d %WSL_DISTRO% --cd "%HERE%" --exec sh outbound-check.sh %OUTBOUND_CONNECT_SEC% %OUTBOUND_MAX_SEC% "%OUTBOUND_1_URL%" "%OUTBOUND_2_URL%" "%OUTBOUND_3_URL%" 2^>nul') do (
+    set "OL1=%%a"
+    set "OL2=%%b"
+    set "OL3=%%c"
+)
+set "OUT_WSL_READ=1"
+if not defined OL3 set "OUT_WSL_READ=0"
+set "OUT_WSL_FAIL=0"
+for %%i in (1 2 3) do if "!OL%%i!"=="000" set /a OUT_WSL_FAIL+=1
+set "OUT_DESC=!OUTBOUND_1_NAME! Windows !OW1!·WSL !OL1!, !OUTBOUND_2_NAME! Windows !OW2!·WSL !OL2!, !OUTBOUND_3_NAME! Windows !OW3!·WSL !OL3!"
+rem WSL 쪽을 못 읽었으면(WSL이 이번에 답을 안 함) 판단하지 않는다. 처음부터 다시 센다
+if "!OUT_WSL_READ!"=="0" (
+    set "out_fails=0"
+    exit /b 0
+)
+set "TANGLE=0"
+if !OUT_WIN_OK!==3 if !OUT_WSL_FAIL! GEQ 2 set "TANGLE=1"
+if "!TANGLE!"=="0" goto out_not_tangle
+rem WSL을 (다시) 켠 지 얼마 안 됐으면 세지 않는다(다시 켠 뒤 쉼 규칙. 켜지는 중일 수 있음)
+set "out_ok_min=0"
+if !cooldown! GTR 0 (
+    set "out_fails=0"
+    exit /b 0
+)
+if !out_net!==1 call :log "노트북 바깥 연결 돌아옴(Windows는 3곳 다 닿음)"
+set "out_net=0"
+set /a out_fails+=1
+if !out_fails!==1 call :log "WSL 바깥 연결 안 됨(Windows는 3곳 다 닿고 WSL은 !OUT_WSL_FAIL!곳 못 닿음: !OUT_DESC!) - 지켜봄"
+if !out_fails! LSS %OUTBOUND_WSL_AFTER% exit /b 0
+if not "%OUTBOUND_WSL_RESTART%"=="1" (
+    if !out_fails!==%OUTBOUND_WSL_AFTER% call :log "WSL 바깥 연결 !out_fails!분째 안 됨 - WSL 다시 켜기는 설정으로 꺼 둠(OUTBOUND_WSL_RESTART). 직접 봐 주세요"
+    exit /b 0
+)
+if !out_hold! GTR 0 (
+    if !out_fails!==%OUTBOUND_WSL_AFTER% call :log "WSL 바깥 연결 !out_fails!분째 안 됨 - 이 까닭으로 WSL을 다시 켠 지 얼마 안 돼서 !out_hold!분 동안은 또 켜지 않음. 직접 봐 주세요"
+    exit /b 0
+)
+if !out_fails!==%OUTBOUND_WSL_AFTER% call :log "WSL 바깥 통로 꼬임으로 봄(virtioproxy, 12-12와 같음): Windows는 3곳 다 닿는데 WSL은 !OUT_WSL_FAIL!곳 못 닿음이 !out_fails!분 → WSL 다시 켜기로"
+if not defined NEED_WSL (
+    set "NEED_WSL=WSL 바깥 통로 꼬임 !out_fails!분, Windows는 닿고 WSL은 !OUT_WSL_FAIL!곳 못 닿음"
+    set "OUT_REQ=1"
+)
+exit /b 0
+:out_not_tangle
+if !out_fails! GTR 0 call :log "WSL 바깥 연결 돌아옴(!out_fails!분 만에: !OUT_DESC!)"
+set "out_fails=0"
+rem WSL 바깥이 정상(못 닿는 곳 1곳 이하)인 분을 센다. OUTBOUND_WSL_HOLD_RESET분 이어지면 다음 쉬는 시간을 처음 값으로 되돌린다
+if !OUT_WSL_FAIL! LSS 2 (
+    set /a out_ok_min+=1
+    if !out_hold_next! GTR 0 if !out_ok_min! GEQ %OUTBOUND_WSL_HOLD_RESET% (
+        call :log "WSL 바깥 연결이 !out_ok_min!분 이어서 정상 → 바깥 꼬임으로 다시 켠 뒤 쉬는 시간을 처음 값(%OUTBOUND_WSL_HOLD%분)으로 되돌림"
+        set "out_hold_next=0"
+    )
+) else (
+    set "out_ok_min=0"
+)
+rem Windows도 못 닿는 곳이 있으면 노트북·공유기 인터넷 문제다. WSL을 다시 켜도 낫지 않으므로 아무것도 하지 않고 로그만(바뀔 때만)
+set "NET=0"
+if !OUT_WSL_FAIL! GEQ 2 if !OUT_WIN_OK! LSS 3 set "NET=1"
+if "!NET!"=="1" if !out_net!==0 call :log "Windows도 바깥에 못 닿는 곳이 있음(!OUT_DESC!) → 노트북 인터넷 문제로 보고 아무것도 하지 않음"
+if "!NET!"=="0" if !out_net!==1 call :log "노트북 바깥 연결 돌아옴(!OUT_DESC!)"
+set "out_net=!NET!"
+exit /b 0
+
+rem 바깥 꼬임으로 WSL을 다시 켤 때: 이번에 쉴 시간(out_hold)을 정하고 다음 쉴 시간(out_hold_next)을 두 배로(최대 OUTBOUND_WSL_HOLD_MAX)
+rem out_hold_next가 0이면 처음(OUTBOUND_WSL_HOLD). 12-12 메인 결정: 60→120→240분, 그 뒤 240분 유지
+:out_hold_start
+set /a out_restarts+=1
+set "H=!out_hold_next!"
+if !H! LEQ 0 set "H=%OUTBOUND_WSL_HOLD%"
+if !H! GTR %OUTBOUND_WSL_HOLD_MAX% set "H=%OUTBOUND_WSL_HOLD_MAX%"
+set "out_hold=!H!"
+set /a out_hold_next=H*2
+if !out_hold_next! GTR %OUTBOUND_WSL_HOLD_MAX% set "out_hold_next=%OUTBOUND_WSL_HOLD_MAX%"
+set "out_ok_min=0"
+call :log "바깥 꼬임으로 WSL을 다시 켜므로 !out_hold!분 동안은 같은 까닭으로 또 켜지 않음(다음은 !out_hold_next!분. 바깥 연결이 %OUTBOUND_WSL_HOLD_RESET%분 이어서 정상이면 %OUTBOUND_WSL_HOLD%분으로 되돌림)"
+exit /b 0
+
+rem %1 = 번호(1~3). Windows에서 OUTBOUND_<번호>_URL에 IPv4로 붙어 본다. 결과: OW<번호>(HTTP 코드, 못 닿으면 000)
+:out_win
+set "OW%~1=000"
+set "CF=%STATE_DIR%\curl.tmp"
+curl.exe -4 -s -o nul --connect-timeout %OUTBOUND_CONNECT_SEC% -m %OUTBOUND_MAX_SEC% -w "%%{http_code}" "!OUTBOUND_%~1_URL!" > "%CF%" 2>nul
+for /f "usebackq tokens=1" %%a in ("%CF%") do set "OW%~1=%%a"
+del "%CF%" >nul 2>&1
+if not "!OW%~1!"=="000" set /a OUT_WIN_OK+=1
+exit /b 0
+
+rem ---- cloudflared·러너만 꼬임(heal.sh, WSL root) ----
+rem heal.sh가 재고 조건이 맞으면 그것만 다시 켠다. 출력의 "LOG " 줄은 watchdog.log로, 나머지는 watchdog.prom에 붙인다.
+rem 끝 표시(END)가 없으면(중간에 끊김) 지표를 버린다(.prom 형식이 깨지면 windows_exporter가 파일 전체를 못 읽는다)
+:heal
+if not "!OUT_WSL_READ!"=="1" exit /b 0
+set "H_GH=0"
+if not "!OL1!"=="000" set "H_GH=1"
+set "H_CF=0"
+if !OUT_WSL_FAIL! LSS 2 if not "!OL3!"=="000" set "H_CF=1"
+set "H_DEP=0"
+if exist "%DEPLOY_FLAG%" set "H_DEP=1"
+set "H_MYGPT=-"
+if "!mygpt_absent!"=="0" set "H_MYGPT=%MYGPT_DIR%"
+set "HF=%STATE_DIR%\heal.out"
+del "%HF%" >nul 2>&1
+call %WSL_EXE% -d %WSL_DISTRO% -u root --cd "%HERE%" --exec timeout %HEAL_MAX_SEC% sh heal.sh %H_GH% %H_CF% %H_DEP% %HEAL_CLOUDFLARED% %HEAL_RUNNER% "%RUNNER_ROOT%" "%RUNNER_NAMES%" "%RUDA_DIR%" "%SSEOBOM_DIR%" "%H_MYGPT%" > "%HF%" 2>nul
+rem 끝 표시 줄이 있는지: findstr /x는 LF 줄끝(heal.sh 출력)에서 맞지 않아 for /f로 본다(12-12 Windows CI에서 확인)
+set "HEAL_END=0"
+for /f "usebackq delims=" %%l in ("%HF%") do if "%%l"=="END" set "HEAL_END=1"
+if "!HEAL_END!"=="0" (
+    if !heal_bad!==0 call :log "heal.sh 결과를 못 읽음(끝 표시 없음) - cloudflared·러너 확인을 이번에는 건너뜀"
+    set "heal_bad=1"
+    exit /b 0
+)
+set "heal_bad=0"
+set "HEAL_RAN=1"
+set "LOGT=%time: =0%"
+for /f "usebackq tokens=1* delims= " %%a in ("%HF%") do if "%%a"=="LOG" >> "%LOG%" echo %date% !LOGT:~0,8! %%b
+findstr /v /b /i /c:"LOG " /c:"END" "%HF%" > "%STATE_DIR%\heal.prom" 2>nul
+findstr /c:"_total" "%STATE_DIR%\heal.prom" > "%STATE_DIR%\heal_total.prom" 2>nul
+exit /b 0
+
 rem %1 = 이유
 :restart_wsl
 call :log "WSL 다시 켬: %~1"
@@ -350,6 +503,7 @@ set "mygpt_relay=0"
 set "ruda_noimg=0"
 set "sseobom_noimg=0"
 set "mygpt_noimg=0"
+set "out_fails=0"
 if "!BG_OK!"=="0" (
     call :up_failed "다시 켠 WSL이 응답 없음"
     exit /b 0
@@ -487,7 +641,38 @@ if "!mygpt_absent!"=="0" >> "%TMPF%" echo laptop_watchdog_health_fails_total{app
 >> "%TMPF%" echo # HELP laptop_watchdog_paused 1 while the pause flag file (made by a person) stops the watchdog from doing anything.
 >> "%TMPF%" echo # TYPE laptop_watchdog_paused gauge
 >> "%TMPF%" echo laptop_watchdog_paused !PAUSED!
+>> "%TMPF%" echo # HELP laptop_watchdog_outbound_fail_streak Minutes in a row Windows reached all outside targets but WSL missed 2 or more.
+>> "%TMPF%" echo # TYPE laptop_watchdog_outbound_fail_streak gauge
+>> "%TMPF%" echo laptop_watchdog_outbound_fail_streak !out_fails!
+>> "%TMPF%" echo # HELP laptop_watchdog_outbound_wsl_restarts_total Times the watchdog restarted WSL because only the WSL outside path was stuck.
+>> "%TMPF%" echo # TYPE laptop_watchdog_outbound_wsl_restarts_total counter
+>> "%TMPF%" echo laptop_watchdog_outbound_wsl_restarts_total !out_restarts!
+>> "%TMPF%" echo # HELP laptop_watchdog_outbound_hold_minutes Minutes left before the watchdog may restart WSL again for the WSL outside path (0 = may).
+>> "%TMPF%" echo # TYPE laptop_watchdog_outbound_hold_minutes gauge
+>> "%TMPF%" echo laptop_watchdog_outbound_hold_minutes !out_hold!
+if "!OUT_MEASURED!"=="1" call :outbound_prom
+if "!HEAL_RAN!"=="1" (
+    type "%STATE_DIR%\heal.prom" >> "%TMPF%"
+) else (
+    if exist "%STATE_DIR%\heal_total.prom" type "%STATE_DIR%\heal_total.prom" >> "%TMPF%"
+)
 move /y "%TMPF%" "%METRICS_DIR%\watchdog.prom" >nul
 rem 디스크·연결기 PID·Aside(재는 것이 주된 일). 여기서 실패해도 위의 WSL 살리기는 이미 끝났다
 call "%HERE%\host-check.cmd" --utf8
+exit /b 0
+
+rem 바깥 연결 지표: 1 닿음(HTTP 코드가 나옴), 0 못 닿음, -1 WSL 쪽 결과를 못 읽음
+:outbound_prom
+>> "%TMPF%" echo # HELP laptop_outbound_ok 1 if curl -4 got any HTTP code from the outside target this run, 0 if not, -1 unknown.
+>> "%TMPF%" echo # TYPE laptop_outbound_ok gauge
+for %%i in (1 2 3) do call :outbound_prom_one %%i
+exit /b 0
+:outbound_prom_one
+set "V=1"
+if "!OW%~1!"=="000" set "V=0"
+>> "%TMPF%" echo laptop_outbound_ok{side="windows",target="!OUTBOUND_%~1_NAME!"} !V!
+set "V=1"
+if "!OL%~1!"=="000" set "V=0"
+if not "!OUT_WSL_READ!"=="1" set "V=-1"
+>> "%TMPF%" echo laptop_outbound_ok{side="wsl",target="!OUTBOUND_%~1_NAME!"} !V!
 exit /b 0

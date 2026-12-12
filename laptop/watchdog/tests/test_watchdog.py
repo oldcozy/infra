@@ -3,7 +3,7 @@
 가짜 wsl(fake-wsl.cmd)·가짜 tasklist(fake-tasklist.cmd)·로컬 HTTP 서버로 돌린다. 실제 WSL·작업 스케줄러는 건드리지 않는다.
 돌리는 법(cmd, 저장소 맨 위에서):   python laptop\\watchdog\\tests\\test_watchdog.py
 하나만:                             python laptop\\watchdog\\tests\\test_watchdog.py WatchdogTest.test_pause_flag
-파이썬 3.9 이상, 따로 깔 것 없음. 5~6분 걸린다(1회차가 2~3초).
+파이썬 3.9 이상, 따로 깔 것 없음. 10분쯤 걸린다(1회차가 2~3초).
 CI(.github/workflows/ci.yml의 "watchdog 시험(Windows)")에서도 돈다. 거기는 영어 Windows라 날짜 꼴·코드페이지가 다르다.
 """
 import http.server
@@ -109,7 +109,17 @@ class Box:
             RUDA_AGENT_PIDFILE=str(self.fake / "ruda-agent.pid"),
             SSEOBOM_AGENT_PIDFILE=str(self.fake / "sseobom-agent.pid"),
             ASIDE_EXE=str(self.fake / "aside-start.cmd"),
+            # 바깥 연결(12-12): Windows 쪽은 로컬 서버로(진짜 인터넷에 붙지 않게). WSL 쪽은 가짜 wsl의 wsl_out 파일
+            OUTBOUND_1_URL=base + "/out/github",
+            OUTBOUND_2_URL=base + "/out/openai",
+            OUTBOUND_3_URL=base + "/out/cloudflare",
+            OUTBOUND_CONNECT_SEC="2",
+            OUTBOUND_MAX_SEC="3",
         )
+        for k in ("OUTBOUND_WSL_AFTER", "OUTBOUND_WSL_HOLD", "OUTBOUND_WSL_HOLD_MAX", "OUTBOUND_WSL_HOLD_RESET",
+                  "OUTBOUND_WSL_RESTART", "HEAL_CLOUDFLARED", "HEAL_RUNNER", "HEAL_MAX_SEC", "RUNNER_ROOT", "RUNNER_NAMES",
+                  "WSL_COOLDOWN"):
+            self.env.pop(k, None)
         # 루다 연결 상태 주소는 config.cmd에 기본값이 있다 → 시험에서는 로컬 서버로 돌린다(기본 응답: 붙어 있음)
         self.env["RUDA_AGENT_STATUS"] = base + "/ruda-status"
         self.server.answers["/ruda-status"] = (200, "1 1 3 0\n")
@@ -140,6 +150,14 @@ class Box:
 
     def answer(self, path, status, body="ok"):
         self.server.answers[path] = (status, body)
+
+    def windows_offline(self, *names):
+        """Windows에서 그 바깥 주소(github·openai·cloudflare)에 못 닿게: 연결을 바로 끊는다(curl 56, 코드 000)"""
+        for n in names:
+            self.server.resets[f"/out/{n}"] = 10_000
+
+    def heal_out(self, text):
+        (self.fake / "heal_out").write_text(text, encoding="utf-8", newline="\n")
 
     def install_mygpt(self, env=True):
         (self.tmp / "my-gpt").mkdir()
@@ -1042,6 +1060,245 @@ class AgentsMemoryTest(Base):
         self.assertEqual(b.log().count("ruda 연결기 겹침: python"), 1)  # 1시간에 한 번
         self.assertRegex(b.log(), r"ruda 연결기 겹침: python \d+개\(PID [0-9, ]+\) - 지금은 기록만 함")
 
+class OutboundTest(Base):
+    """12-12: Windows는 바깥에 닿는데 WSL 바깥 통로(virtioproxy)만 꼬임 → WSL 다시 켜기. cloudflared·러너만 꼬임 → heal.sh"""
+
+    def test_all_fine_metrics_and_heal_called(self):
+        b = self.b
+        b.answer("/out/openai", 421)  # 코드가 나오면 닿은 것
+        b.run()
+        self.assertEqual(b.log(), "")
+        p = b.prom()
+        for side in ("windows", "wsl"):
+            for t in ("github", "openai", "cloudflare"):
+                self.assertEqual(p[f'laptop_outbound_ok{{side="{side}",target="{t}"}}'], "1")
+        self.assertEqual(p["laptop_watchdog_outbound_fail_streak"], "0")
+        self.assertEqual(p["laptop_watchdog_outbound_wsl_restarts_total"], "0")
+        out = b.calls("outbound-check.sh")
+        self.assertEqual(len(out), 1)
+        self.assertIn("/out/github", out[0])
+        self.assertIn("/out/cloudflare", out[0])
+        heal = b.calls("heal.sh")
+        self.assertEqual(len(heal), 1)
+        # gh=1 cf=1 배포표시=0 cf켜기=1 러너켜기=1, 러너 폴더·이름, 앱 폴더(My GPT는 설치 전 → "-"), root로
+        self.assertIn('heal.sh 1 1 0 1 1 "/home/young/actions-runner" "infra,ruda,sseobom,mygpt" "/fake/ruda" "/fake/sseobom" "-"', heal[0])
+        self.assertIn("-u root", heal[0])
+        self.assertIn("timeout 35", heal[0])  # 한 회차가 1분을 넘지 않게(12-12 검토)
+
+    def test_wsl_tangle_5_minutes_restarts_wsl_then_holds(self):
+        """Windows는 셋 다 닿는데 WSL은 둘 못 닿음: 4분까지는 안 함, 5분에 WSL 다시 켬, 그 뒤 같은 까닭으로는 1시간 안 켬"""
+        b = self.b
+        b.touch("wsl_out", "000 000 200")
+        b.run(times=4)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(self.count("WSL 바깥 연결 안 됨(Windows는 3곳 다 닿고 WSL은 2곳 못 닿음: github Windows 200·WSL 000"), 1)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_outbound_fail_streak"], "4")
+        self.assertEqual(p['laptop_outbound_ok{side="wsl",target="github"}'], "0")
+        self.assertEqual(p['laptop_outbound_ok{side="windows",target="github"}'], "1")
+        self.assertEqual(p['laptop_outbound_ok{side="wsl",target="cloudflare"}'], "1")
+        heal = b.calls("heal.sh")
+        self.assertEqual(len(heal), 4)
+        self.assertIn("heal.sh 0 0 0 1 1", heal[0])  # WSL→GitHub·바깥이 막힘 → heal.sh는 재기만
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertEqual(len(b.calls("heal.sh")), 4)  # WSL을 다시 켤 회차에는 heal.sh를 부르지 않는다
+        self.assertIn("WSL 바깥 통로 꼬임으로 봄(virtioproxy, 12-12와 같음)", b.log())
+        self.assertIn("WSL 다시 켬: WSL 바깥 통로 꼬임 5분, Windows는 닿고 WSL은 2곳 못 닿음", b.log())
+        self.assertIn("WSL 다시 켜짐", b.log())
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_outbound_wsl_restarts_total"], "1")
+        self.assertEqual(p["laptop_watchdog_wsl_restarts_total"], "1")
+        self.assertEqual(p["laptop_watchdog_outbound_fail_streak"], "0")
+        # 다시 켜도 안 풀림: 다시 켠 뒤 5분은 세지 않고, 그 뒤 5분을 세어도 1시간 안에는 또 켜지 않는다(로그 한 줄)
+        b.run(times=12)
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+        self.assertEqual(self.count("동안은 또 켜지 않음"), 1)
+        self.assertEqual(self.count("WSL 바깥 연결 안 됨("), 2)
+        self.assertEqual(self.count("60분 동안은 같은 까닭으로 또 켜지 않음(다음은 120분"), 1)
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_hold_minutes"], str(60 - 12))
+
+    def test_tangle_hold_doubles_then_resets_after_normal_hour(self):
+        """12-12 메인 결정: 바깥 꼬임으로 다시 켠 뒤 쉬는 시간은 60→120→240분, 그 뒤 240분.
+        바깥 연결이 1시간 이어서 정상이면 60분으로 되돌림. 시험에서는 3→6→6분, 4분 정상으로 줄여 본다"""
+        b = self.b
+        b.env.update(OUTBOUND_WSL_AFTER="2", OUTBOUND_WSL_HOLD="3", OUTBOUND_WSL_HOLD_MAX="6",
+                     OUTBOUND_WSL_HOLD_RESET="4", WSL_COOLDOWN="1")
+        b.touch("wsl_out", "000 000 200")
+
+        def until_restart(limit):
+            before = len(b.calls("--shutdown"))
+            for _ in range(limit):
+                b.run()
+                if len(b.calls("--shutdown")) > before:
+                    return int(b.prom()["laptop_watchdog_outbound_hold_minutes"])
+            self.fail(f"{limit}분 안에 WSL을 다시 켜지 않음")
+
+        self.assertEqual(until_restart(3), 3)
+        self.assertEqual(until_restart(5), 6)
+        self.assertEqual(until_restart(8), 6)  # 최대값에서 멈춤
+        self.assertEqual(self.count("바깥 꼬임으로 WSL을 다시 켜므로 6분 동안은 같은 까닭으로 또 켜지 않음(다음은 6분"), 2)
+        # 정상 3분 → 꼬임 1분(이어짐이 끊김) → 정상 3분: 아직 되돌리지 않음
+        b.touch("wsl_out", "200 200 200")
+        b.run(times=3)
+        b.touch("wsl_out", "000 000 200")
+        b.run()
+        b.touch("wsl_out", "200 000 200")  # 1곳만 못 닿음은 정상으로 센다
+        b.run(times=3)
+        self.assertEqual(self.count("처음 값(3분)으로 되돌림"), 0)
+        b.run()
+        self.assertEqual(self.count("WSL 바깥 연결이 4분 이어서 정상 → 바깥 꼬임으로 다시 켠 뒤 쉬는 시간을 처음 값(3분)으로 되돌림"), 1)
+        b.run(times=2)
+        self.assertEqual(self.count("처음 값(3분)으로 되돌림"), 1)  # 한 번만
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_hold_minutes"], "0")
+        b.touch("wsl_out", "000 000 200")
+        self.assertEqual(until_restart(3), 3)
+        self.assertEqual(len(b.calls("--shutdown")), 4)
+
+    def test_recovers_at_4_minutes_and_counts_again(self):
+        b = self.b
+        b.touch("wsl_out", "000 000 000")
+        b.run(times=4)
+        b.touch("wsl_out", "200 200 200")
+        b.run()
+        self.assertIn("WSL 바깥 연결 돌아옴(4분 만에", b.log())
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_fail_streak"], "0")
+        b.touch("wsl_out", "200 000 000")
+        b.run(times=4)
+        self.assertEqual(b.calls("--shutdown"), [])
+
+    def test_windows_also_offline_does_nothing(self):
+        """Windows도 못 닿으면 노트북 인터넷 문제: WSL을 다시 켜지 않고 로그만(바뀔 때 한 줄)"""
+        b = self.b
+        b.windows_offline("github", "openai", "cloudflare")
+        b.touch("wsl_out", "000 000 000")
+        b.run(times=7)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(self.count("노트북 인터넷 문제로 보고 아무것도 하지 않음"), 1)
+        p = b.prom()
+        self.assertEqual(p["laptop_watchdog_outbound_fail_streak"], "0")
+        self.assertEqual(p['laptop_outbound_ok{side="windows",target="openai"}'], "0")
+        b.server.resets.clear()
+        b.touch("wsl_out", "200 200 200")
+        b.run()
+        self.assertEqual(self.count("노트북 바깥 연결 돌아옴"), 1)
+
+    def test_windows_one_target_down_is_not_a_tangle(self):
+        b = self.b
+        b.windows_offline("openai")
+        b.touch("wsl_out", "000 000 200")
+        b.run(times=6)
+        self.assertEqual(b.calls("--shutdown"), [])
+
+    def test_tangle_waits_for_busy_jobs(self):
+        b = self.b
+        b.touch("wsl_out", "000 000 200")
+        b.touch("busy", "0 1")
+        b.run(times=6)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertIn("WSL을 다시 켜야 함(WSL 바깥 통로 꼬임 5분", b.log())
+        self.assertEqual(b.prom()["laptop_watchdog_waiting_busy"], "1")
+        b.touch("busy", "0 0")
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+
+    def test_deploy_and_pause_flags_stop_everything(self):
+        b = self.b
+        b.touch("wsl_out", "000 000 200")
+        for minute in range(7):
+            b.flag(minute)
+            b.run()
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("outbound-check.sh"), [])
+        self.assertEqual(b.calls("heal.sh"), [])
+        self.assertEqual(b.prom()["laptop_watchdog_outbound_fail_streak"], "0")
+        b.deploy_flag.unlink()
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run(times=6)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("heal.sh"), [])
+        b.pause_flag.unlink()
+        b.run(times=4)  # 표시가 없어진 뒤 처음부터 센다
+        self.assertEqual(b.calls("--shutdown"), [])
+        b.run()
+        self.assertEqual(len(b.calls("--shutdown")), 1)
+
+    def test_restart_switch_off_only_logs(self):
+        b = self.b
+        b.env["OUTBOUND_WSL_RESTART"] = "0"
+        b.touch("wsl_out", "000 000 200")
+        b.run(times=7)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(self.count("설정으로 꺼 둠(OUTBOUND_WSL_RESTART)"), 1)
+
+    def test_wsl_answer_unreadable_is_not_counted(self):
+        b = self.b
+        b.touch("wsl_out", "")
+        b.run(times=6)
+        self.assertEqual(b.calls("--shutdown"), [])
+        self.assertEqual(b.calls("heal.sh"), [])
+        self.assertEqual(b.prom()['laptop_outbound_ok{side="wsl",target="github"}'], "-1")
+
+    def test_heal_args_follow_wsl_targets_and_settings(self):
+        b = self.b
+        b.env.update(HEAL_RUNNER="0", HEAL_CLOUDFLARED="0", RUNNER_ROOT="/r", RUNNER_NAMES="infra")
+        b.install_mygpt()
+        b.touch("wsl_out", "000 200 200")
+        b.run()
+        b.touch("wsl_out", "200 200 000")
+        b.run()
+        heal = b.calls("heal.sh")
+        self.assertIn('heal.sh 0 1 0 0 0 "/r" "infra" "/fake/ruda" "/fake/sseobom" "/fake/mygpt"', heal[0])
+        self.assertIn("heal.sh 1 0 0 0 0", heal[1])
+        # 오래돼 무시된 배포 표시도 heal.sh에는 알린다(러너·cloudflared를 건드리지 않게)
+        b.touch("wsl_out", "200 200 200")
+        b.env["DEPLOY_MAX_PAUSE"] = "1"
+        b.flag(0)
+        b.run(times=2)
+        self.assertIn("heal.sh 1 1 1 0 0", b.calls("heal.sh")[-1])
+
+    def test_heal_not_called_while_wsl_restart_is_pending(self):
+        b = self.b
+        b.answer("/ruda", 503)
+        b.touch("busy", "1 0")
+        b.run(times=4)  # 3분째 중계 꼬임 → WSL 다시 켜기를 기다리는 중
+        self.assertEqual(len(b.calls("heal.sh")), 2)
+
+    def test_heal_output_goes_to_log_and_prom(self):
+        b = self.b
+        b.heal_out(
+            "LOG ruda cloudflared가 Cloudflare에 3분 넘게 못 붙음(연결 0개, 메트릭, WSL 바깥 연결은 정상) → cloudflared만 다시 켬\n"
+            "# HELP laptop_cloudflared_ok 1 cloudflared connected to Cloudflare, 0 not, -1 unknown.\n"
+            "# TYPE laptop_cloudflared_ok gauge\n"
+            'laptop_cloudflared_ok{app="ruda"} 0\n'
+            "# HELP laptop_watchdog_cloudflared_restarts_total Times the watchdog restarted only the app cloudflared.\n"
+            "# TYPE laptop_watchdog_cloudflared_restarts_total counter\n"
+            'laptop_watchdog_cloudflared_restarts_total{app="ruda"} 1\n'
+            'laptop_watchdog_runner_restarts_total{runner="infra"} 2\n'
+            "END\n")
+        b.run()
+        self.assertIn("ruda cloudflared가 Cloudflare에 3분 넘게 못 붙음(연결 0개, 메트릭, WSL 바깥 연결은 정상) → cloudflared만 다시 켬", b.log())
+        p = b.prom()
+        self.assertEqual(p['laptop_cloudflared_ok{app="ruda"}'], "0")
+        self.assertEqual(p['laptop_watchdog_cloudflared_restarts_total{app="ruda"}'], "1")
+        self.assertNotIn("END", (b.metrics / "watchdog.prom").read_text(encoding="utf-8"))
+        # 멈춤 표시 동안은 heal.sh를 안 부르지만 누적 횟수는 지난 값으로 남긴다(그래프가 끊기지 않게). 지금 상태(ok)는 뺀다
+        b.pause_flag.write_text("x", encoding="ascii")
+        b.run()
+        p = b.prom()
+        self.assertEqual(p['laptop_watchdog_cloudflared_restarts_total{app="ruda"}'], "1")
+        self.assertEqual(p['laptop_watchdog_runner_restarts_total{runner="infra"}'], "2")
+        self.assertNotIn('laptop_cloudflared_ok{app="ruda"}', p)
+        b.pause_flag.unlink()
+        # 중간에 끊긴 출력(END 없음): 지표는 버리고 로그 한 줄(두 번째부터는 안 적음)
+        b.heal_out('LOG 반쯤\nlaptop_cloudflared_ok{app="ru')
+        b.run(times=2)
+        self.assertEqual(self.count("heal.sh 결과를 못 읽음"), 2 - 1)
+        self.assertNotIn("반쯤", b.log())
+        p = b.prom()
+        self.assertNotIn('laptop_cloudflared_ok{app="ruda"}', p)
+        self.assertEqual(p['laptop_watchdog_cloudflared_restarts_total{app="ruda"}'], "1")
+
 
 class StaticTest(unittest.TestCase):
     def test_line_endings(self):
@@ -1093,7 +1350,10 @@ class StaticTest(unittest.TestCase):
         sh = shutil.which("sh")
         if not sh:
             self.skipTest("sh 없음")
-        for name in ("watchdog/tests/app_up_test.sh", "watchdog/tests/busy_count_test.sh", "wsl-metrics/tests/wsl_metrics_test.sh"):
+        # heal_test.sh는 여기서 돌리지 않는다: heal.sh는 WSL(Linux)에서만 돌고, Windows Git Bash에서는 프로세스를 많이 띄워
+        # 2분을 넘겼다(12-12 CI). CI ubuntu 작업("heal.sh 시험")과 WSL에서 sh laptop/watchdog/tests/heal_test.sh로 돈다
+        for name in ("watchdog/tests/app_up_test.sh", "watchdog/tests/busy_count_test.sh",
+                     "wsl-metrics/tests/wsl_metrics_test.sh"):
             done = subprocess.run([sh, f"laptop/{name}"], cwd=REPO, capture_output=True, timeout=120)
             out = done.stdout.decode("utf-8", "replace")
             self.assertEqual(done.returncode, 0, f"{name}:\n{out}")
@@ -1107,7 +1367,7 @@ class StaticTest(unittest.TestCase):
         exprs = " ".join(t.get("expr", "") for p in all_panels for t in p.get("targets", []))
         scripts = "".join((LAPTOP / f).read_text(encoding="utf-8-sig") for f in (
             "inside-check.cmd", "watchdog/watchdog.cmd", "watchdog/host-check.cmd", "watchdog/agents-memory.ps1",
-            "wsl-metrics/wsl-metrics.sh", "oci-retry/oci_retry.py"))
+            "watchdog/heal.sh", "wsl-metrics/wsl-metrics.sh", "oci-retry/oci_retry.py"))
         for name in set(re.findall(r"laptop_[a-z_]+", exprs)):
             self.assertIn(name, scripts, f"대시보드가 쓰는 {name}을 내는 스크립트가 없음")
         # 12-10: 모든 칸에 설명(description)이 있어야 하는 것은 새로 더한 칸(id 40 이상), 남은 메모리 칸은 0.5GB 빨강·1GB 노랑
@@ -1123,7 +1383,10 @@ class StaticTest(unittest.TestCase):
                      "laptop_agent_processes", "laptop_aside_processes", "laptop_watchdog_paused",
                      "laptop_wsl_mem_available_bytes", "laptop_wsl_swap_used_bytes", "laptop_wsl_vmmem_bytes",
                      "laptop_wsl_dns_ok", "laptop_container_mem_bytes", "laptop_container_mem_limit_bytes",
-                     "laptop_oci_retry_last_result", "laptop_oci_retry_runs_total"):
+                     "laptop_oci_retry_last_result", "laptop_oci_retry_runs_total",
+                     "laptop_outbound_ok", "laptop_watchdog_outbound_fail_streak", "laptop_watchdog_outbound_wsl_restarts_total",
+                     "laptop_cloudflared_ok", "laptop_watchdog_cloudflared_restarts_total",
+                     "laptop_runner_ok", "laptop_watchdog_runner_restarts_total"):
             self.assertIn(name, exprs, f"대시보드에 {name} 패널이 없음")
 
 
