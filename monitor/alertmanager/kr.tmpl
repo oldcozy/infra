@@ -1,0 +1,9 @@
+{{ define "kr.html" }}
+<h3>{{ if eq .Status "firing" }}🔴 문제 생김{{ else }}🟢 풀림{{ end }}</h3>
+{{ range .Alerts }}
+<p><b>{{ .Annotations.summary }}</b><br>
+{{ .Annotations.description }}<br>
+<small>시작: {{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}{{ if ne .Status "firing" }} · 끝: {{ .EndsAt.Format "2006-01-02 15:04:05 MST" }}{{ end }}</small></p>
+{{ end }}
+<p><small>그라파나: https://monitor.oldcozy.com/ (서버 대시보드)</small></p>
+{{ end }}

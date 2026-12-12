@@ -1,0 +1,133 @@
+# Prometheus 알림 규칙. 바꾼 뒤: curl -X POST http://127.0.0.1:9090/-/reload
+# 검사: promtool check rules monitor/alert-rules.yml
+# 지표 이름의 근거: laptop/watchdog/README.md 지표 표, ci-cd/deploy-metrics.sh 머리말.
+# 배포 중(laptop_watchdog_deploy_paused)·손보는 중(laptop_watchdog_paused)에는 watchdog·앱 안쪽 알림을 막는다(거짓 알림 방지).
+# 노트북 지표가 없을 때(수집 끊김)는 `laptop_*` 규칙이 조용하다 → 수집 끊김 규칙이 따로 알린다.
+groups:
+  - name: laptop-core
+    rules:
+      - alert: 노트북수집끊김
+        expr: up{job="laptop"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "노트북 지표를 5분째 못 가져옴"
+          description: "Prometheus가 노트북(windows_exporter 9182, Tailscale)에 못 닿습니다. 노트북 꺼짐·인터넷 끊김·Tailscale·방화벽을 확인하세요. 이 동안 노트북 안쪽 알림은 울리지 않습니다."
+
+      - alert: 바깥주소실패
+        expr: probe_success{job=~"outside_.*"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "바깥 주소 실패: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} 가 5분째 기대한 응답(302/200)을 주지 않습니다(터널 502·1033 등). 12-12 아침 같은 WSL 바깥 통로 문제일 수 있습니다."
+
+      - alert: 블랙박스꺼짐
+        expr: up{job="blackbox"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "바깥 주소 확인기(Blackbox)가 꺼짐"
+          description: "Blackbox가 안 떠서 바깥 주소 알림이 울리지 않습니다. 감시 서버에서 docker compose ps 를 보세요."
+
+  - name: laptop-watchdog
+    rules:
+      # 자동 조치가 일어남 = 앞서 무슨 문제가 있었다는 뜻. 횟수는 watchdog이 다시 켜질 때 0에서 다시 셀 수 있어 increase 사용.
+      - alert: WSL다시켜짐
+        expr: increase(laptop_watchdog_wsl_restarts_total[15m]) > 0 or increase(laptop_watchdog_wsl_starts_total[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "watchdog이 WSL을 다시 켬/껐다 켬"
+          description: "최근 15분 안에 watchdog이 wsl --shutdown 또는 꺼진 WSL 켜기를 했습니다. 세 앱이 잠깐 끊겼을 수 있습니다. watchdog.log를 보세요."
+
+      - alert: 컨테이너다시띄움
+        expr: increase(laptop_watchdog_container_restarts_total[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "watchdog이 {{ $labels.app }} 컨테이너를 다시 띄움"
+          description: "최근 15분 안에 {{ $labels.app }}의 컨테이너를 watchdog이 다시 띄웠습니다. 되풀이되면 원인을 봐야 합니다."
+
+      - alert: 앱안쪽응답없음
+        expr: (laptop_watchdog_fail_streak >= 5) and on() (laptop_watchdog_paused == 0) and on() (laptop_watchdog_deploy_paused == 0)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.app }} 안쪽 확인이 계속 실패"
+          description: "{{ $labels.app }}의 안쪽 health 확인이 연속 5회 이상 실패했습니다(배포·멈춤 표시 없음). watchdog이 조치 중일 수 있고, My GPT는 WSL을 끄지 않으므로 사람이 봐야 합니다."
+
+      - alert: 앱연결기안붙음
+        expr: (laptop_agent_connected == 0) and on() (laptop_watchdog_paused == 0) and on() (laptop_watchdog_deploy_paused == 0)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.app }} 연결기가 서버에 안 붙음"
+          description: "{{ $labels.app }} 연결기가 5분째 서버에 안 붙었습니다(배포·멈춤 표시 없음)."
+
+      - alert: 앱연결기죽음
+        expr: (laptop_agent_pidfile_present == 1 and laptop_agent_pid_alive == 0) and on() (laptop_watchdog_paused == 0) and on() (laptop_watchdog_deploy_paused == 0)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.app }} 연결기 프로그램이 죽음"
+          description: "PID 파일은 있는데 그 프로세스가 5분째 없습니다."
+
+      - alert: WSL켜기실패반복
+        expr: laptop_watchdog_wsl_up_fail_streak >= 2
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "WSL을 못 켜는 중"
+          description: "watchdog이 WSL 켜기에 연속 2회 이상 실패했습니다. 노트북에 직접 접속해 보세요."
+
+      - alert: 이미지없음
+        expr: laptop_watchdog_image_missing == 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.app }} 이미지가 없어 watchdog이 못 띄움"
+          description: "빌드는 배포만 합니다. {{ $labels.app }} Deploy를 돌려야 합니다."
+
+      - alert: watchdog멈춤표시잊음
+        expr: laptop_watchdog_paused == 1
+        for: 3h
+        labels: {severity: warning}
+        annotations:
+          summary: "watchdog 멈춤 표시가 3시간째 켜져 있음"
+          description: "C:\\ProgramData\\infra-deploy\\watchdog.pause 를 지우는 것을 잊었을 수 있습니다. 그동안 자동 회복이 쉽니다."
+
+      # 이슈 #8이 만드는 지표(아직 없음). 지표가 생기면 아래 주석을 풀고 PR에서 이름을 맞춘다.
+      # - alert: 노트북바깥연결실패
+      #   expr: laptop_outbound_ok == 0
+      #   for: 5m
+      #   labels: {severity: critical}
+      #   annotations:
+      #     summary: "WSL 바깥 연결이 막힘"
+      #     description: "WSL에서 인터넷(바깥)으로 나가는 길이 5분째 막혀 있습니다."
+
+  - name: laptop-resources
+    rules:
+      - alert: 디스크여유부족
+        expr: laptop_disk_low == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "디스크 {{ $labels.volume }} 여유 부족"
+          description: "{{ $labels.volume }} 드라이브의 남은 공간이 기준(C 15GB·D 30GB)보다 적습니다. 정리하지 않으면 배포가 막힙니다."
+
+      - alert: 디스크못잼
+        expr: laptop_disk_measured == 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "디스크 {{ $labels.volume }} 남은 공간을 못 잼"
+          description: "watchdog이 15분째 디스크 여유를 재지 못합니다."
+
+  - name: deploy
+    rules:
+      - alert: 배포실패
+        expr: infra_deploy_last_success == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.app }} 마지막 배포가 실패"
+          description: "{{ $labels.app }}의 마지막 배포가 실패(또는 취소)로 끝났습니다. GitHub Actions 로그를 보세요. 다음 배포가 성공하면 풀립니다."
