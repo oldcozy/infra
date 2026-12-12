@@ -70,7 +70,7 @@ infra 메인 세션이 여기서 이어 간다. 2026-12-01~02 작업은 루다(i
 - 수집기(windows_exporter)·안쪽 확인은 OCI 서버가 생긴 뒤.
 
 ## 집 개발 PC에서 열 때 (12-10 클라우드 작업자 전환 뒤, 회사 PC와 같게)
-집 PC의 infra 메인 세션은 처음 열 때 이 순서로 맞추고, 끝나면 이 절에 "집 PC 맞춤 끝(날짜)"을 적는다.
+집 PC의 infra 메인 세션은 처음 열 때 이 순서로 맞추고, 끝나면 이 절에 "집 PC 맞춤 끝(날짜)"을 적는다. **집 PC 맞춤 끝(12-12)**: pull·hooksPath `.githooks` 확인, `gh` 로그인 있음(oldcozy), Orca 작업 폴더 cicd·monitor(안 합친 커밋·고친 파일 없음)를 사용자 승인으로 `orca worktree rm`으로 지움(브랜치 oldcozy/cicd·monitor도 지움).
 1. `git pull` — 표준(`CLAUDE.md`, `docs/cloud-workers.md`, `docs/app-rules.md`)은 저장소에 있으니 받으면 같아진다. `git config core.hooksPath`가 `.githooks`인지 본다.
 2. 코드 고치는 일은 클라우드 작업자로(RemoteTrigger 한 번 실행, `clear_mcp_connections: true`, 이름 앞머리 `infra-`). 클라우드 작업 목록은 계정 단위라 집에서도 https://claude.ai/code/routines 에 같은 것이 보인다("완료된 루틴 포함").
 3. Orca 작업 폴더 정리: 집 PC에 infra cicd·monitor 작업 폴더가 있으면 회사 PC처럼 지운다 — `git log --oneline main..<브랜치>`가 비고 `git -C <폴더> status --short`에 고친 파일이 없을 때만, 지울 경로는 사용자 승인 받고 `orca worktree rm --worktree "path:<폴더>" --force --delete-branch`. 안 합친 것이 있으면 지우지 말고 사용자에게 알린다.
