@@ -16,6 +16,7 @@ services:
       - --web.enable-lifecycle             # 설정 바꾼 뒤 재시작 없이: curl -X POST 127.0.0.1:9090/-/reload
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"   # 서버 안에서 확인용
@@ -23,6 +24,38 @@ services:
     restart: unless-stopped
     depends_on:
       - blackbox
+      - alertmanager
+
+  # 알림 보내기(Gmail SMTP). 포트는 서버 안(127.0.0.1)에만. 그라파나 알림은 쓰지 않는다(1GB 서버에서 무거움).
+  # 메일 주소·앱 비밀번호는 .env(커밋 안 함): ALERT_SMTP_USER·ALERT_SMTP_PASSWORD·ALERT_TO(·ALERT_FROM).
+  # Alertmanager 설정은 환경 변수를 못 펼치므로, 시작할 때 틀(alertmanager.yml.tmpl)의 자리표시를 sed로 바꿔
+  # /tmp/alertmanager.yml 을 만들고 비밀번호는 /tmp/smtp_pass 에 쓴다(저장소·이미지에 값이 남지 않음).
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        umask 077
+        printf '%s' "$$ALERT_SMTP_PASSWORD" > /tmp/smtp_pass
+        sed -e "s|__ALERT_SMTP_USER__|$$ALERT_SMTP_USER|g" \
+            -e "s|__ALERT_FROM__|$${ALERT_FROM:-$$ALERT_SMTP_USER}|g" \
+            -e "s|__ALERT_TO__|$$ALERT_TO|g" \
+            /etc/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --web.listen-address=:9093
+    environment:
+      ALERT_SMTP_USER: ${ALERT_SMTP_USER:?monitor/.env에 ALERT_SMTP_USER(Gmail 주소)를 넣어 주세요}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:?monitor/.env에 ALERT_SMTP_PASSWORD(Gmail 앱 비밀번호)를 넣어 주세요}
+      ALERT_TO: ${ALERT_TO:?monitor/.env에 ALERT_TO(받는 주소)를 넣어 주세요}
+      ALERT_FROM: ${ALERT_FROM:-}
+    volumes:
+      - ./alertmanager/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./alertmanager/kr.tmpl:/etc/alertmanager/kr.tmpl:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"   # 서버 안에서 확인용(amtool·시험 알림)
+    mem_limit: 128m
+    restart: unless-stopped
 
   blackbox:
     image: prom/blackbox-exporter:v0.29.1
@@ -75,3 +108,4 @@ services:
 volumes:
   prometheus-data:
   grafana-data:
+  alertmanager-data:

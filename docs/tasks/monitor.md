@@ -70,6 +70,7 @@ OCI 무료 ARM 서버에서 서버 노트북과 두 앱을 감시하고 그라�
   - 시험: `laptop/wsl-metrics/tests/wsl_metrics_test.sh` 24개(가짜 docker·getent·meminfo), `test_oci_retry.py` 22개(지표 8개 더함), `test_watchdog.py` StaticTest(대시보드 지표 이름·설명·색 기준, 위 sh 시험을 같이 돌림).
   - 노트북 반영(메인·사용자): ① infra main 합치기 → infra-sync로 `D:\prod\infra` 갱신(`agents-memory.ps1`·`oci_retry.py`는 이 걸로 저절로 반영. `oci-retry`는 다음 타이머 회차부터). ② 한 번만: `wsl -d Ubuntu -u root --cd /mnt/d/prod/infra --exec sh laptop/wsl-metrics/install.sh` → `type C:\ProgramData\infra-metrics\wsl.prom`. ③ `oci-retry` 타이머는 보통 사용자로 도는데 그 사용자가 `/mnt/c/ProgramData/infra-metrics`에 쓸 수 있는지 확인(안 되면 `oci-retry.prom`이 안 생김, `laptop/oci-retry/README.md` "감시 지표"). ④ 감시 서버: 대시보드 `scp -i ~/.ssh/oci-infra.key monitor/grafana/dashboards/laptop.json ubuntu@161.33.153.205:infra/monitor/grafana/dashboards/`(1분 안에 저절로 읽음). Prometheus 설정은 바꿀 것 없음(job laptop이 textfile을 다 가져감).
   - 아직 모름: WSL 메모리 부족이 12-10 장애의 원인인지는 이 지표가 쌓여야 가릴 수 있음(추정일 뿐). `docker stats`의 한도는 한도를 안 건 컨테이너면 WSL 전체 메모리로 나옴.
+- [x] 12-12 알림 메일(배정 `infra-20261212-gmail-alert`, 이슈 #9, 클라우드 작업자. **실제 서버 확인 안 함**): Alertmanager(compose·micro 48m)·`alert-rules.yml` 14개·`alertmanager/` 틀(시작할 때 sed로 `.env` 값 대입, 비밀번호는 컨테이너 /tmp 파일)·`.env.example` 빈 칸·SETUP "알림 메일 켜기". 사용자가 할 일: Gmail 앱 비밀번호 만들기·서버 `.env`에 넣기. 남음: 이슈 #8 지표(`laptop_outbound_ok` 등) 규칙은 주석.
 
 ## 끝났다고 볼 증거
 - compose·prometheus 설정 문법 확인 결과(가능한 만큼), 대시보드 JSON 유효.

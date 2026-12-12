@@ -1,0 +1,30 @@
+# Alertmanager 설정 틀. 메일 주소·비밀번호는 여기 없다.
+# 컨테이너가 시작할 때(docker-compose.yml의 entrypoint) 이 틀의 __ALERT_FROM__·__ALERT_TO__·__ALERT_SMTP_USER__를
+# monitor/.env 값으로 바꿔 /tmp/alertmanager.yml 을 만들고, 앱 비밀번호는 /tmp/smtp_pass 파일로 쓴다.
+# (Alertmanager 설정은 환경 변수를 직접 못 펼친다.)
+global:
+  smtp_smarthost: smtp.gmail.com:587
+  smtp_from: __ALERT_FROM__
+  smtp_auth_username: __ALERT_SMTP_USER__
+  smtp_auth_password_file: /tmp/smtp_pass
+  smtp_require_tls: true
+  resolve_timeout: 5m
+
+route:
+  receiver: gmail
+  group_by: [alertname, app]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h        # 같은 알림은 4시간마다 되풀이
+
+receivers:
+  - name: gmail
+    email_configs:
+      - to: __ALERT_TO__
+        send_resolved: true  # 풀리면 "풀림" 메일
+        headers:
+          Subject: '{{ if eq .Status "firing" }}[알림]{{ else }}[풀림]{{ end }} {{ .CommonLabels.alertname }} ({{ .Alerts.Firing | len }}건)'
+        html: '{{ template "kr.html" . }}'
+
+templates:
+  - /etc/alertmanager/kr.tmpl
